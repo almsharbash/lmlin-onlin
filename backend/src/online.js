@@ -31,6 +31,31 @@ export function onlineRoutes(app, pool, secret) {
     return { id: u.user_id, token: await token(u.user_id) };
   });
 
+  const filesTable = () => pool.query(`CREATE TABLE IF NOT EXISTS files (id UUID PRIMARY KEY,
+    conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, data TEXT NOT NULL)`);
+  const member = async (chat, user) => (await pool.query(
+    'SELECT 1 FROM conversation_members WHERE conversation_id=$1 AND user_id=$2', [chat, user])).rowCount;
+
+  app.post('/api/v2/chats/:id/files', { bodyLimit: 8 * 1024 * 1024 }, async (req, reply) => {
+    const { name, mime, data, clientMessageId } = req.body ?? {};
+    if (![name, mime, data, clientMessageId].every(v => typeof v === 'string' && v) ||
+        name.length > 80 || mime.length > 100 || /[|]/.test(name + mime) || data.length > 7_000_000) return fail(reply, 400, 'ملف غير صالح');
+    if (!await member(req.params.id, req.userId)) return fail(reply, 404, 'المحادثة غير موجودة');
+    await filesTable();
+    const fileId = randomUUID();
+    await pool.query('INSERT INTO files (id,conversation_id,data) VALUES ($1,$2,$3)', [fileId, req.params.id, data]);
+    await pool.query('INSERT INTO messages (id,conversation_id,sender_id,client_message_id,body) VALUES ($1,$2,$3,$4,$5)',
+      [randomUUID(), req.params.id, req.userId, clientMessageId, `📎|${fileId}|${mime}|${name}`]);
+    return { ok: true };
+  });
+
+  app.get('/api/v2/files/:fileId', async (req, reply) => {
+    await filesTable();
+    const f = (await pool.query(`SELECT f.data FROM files f JOIN conversation_members m
+      ON m.conversation_id=f.conversation_id AND m.user_id=$2 WHERE f.id=$1`, [req.params.fileId, req.userId])).rows[0];
+    return f ? { data: f.data } : fail(reply, 404, 'الملف غير موجود');
+  });
+
   const delivered = id => pool.query('UPDATE conversation_members SET delivered_at=now() WHERE user_id=$1', [id]);
 
   app.post('/api/v2/chats', async (req, reply) => {

@@ -1,6 +1,28 @@
 package com.lmline.app
 
 import android.content.SharedPreferences
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.content.FileProvider
+import java.io.ByteArrayOutputStream
+import java.io.File
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.CircleShape
@@ -44,8 +66,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.util.UUID
 
-private val Green = Color(0xFF008069)
-private val http = OkHttpClient()
+private val Green = Color(0xFF1565C0)
+private val http = OkHttpClient.Builder()
+    .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS).writeTimeout(60, java.util.concurrent.TimeUnit.SECONDS).build()
 
 private suspend fun call(prefs: SharedPreferences, path: String, body: JSONObject? = null): JSONObject =
     withContext(Dispatchers.IO) {
@@ -73,7 +96,7 @@ class OnlineActivity : ComponentActivity() {
         val prefs = getSharedPreferences("session", MODE_PRIVATE)
         androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Green, background = Color.White, surface = Color.White)) {
+            MaterialTheme(colorScheme = lightColorScheme(primary = Green, background = Color.White, secondaryContainer = Color(0xFFD6E9FF), surface = Color.White)) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Surface(Modifier.fillMaxSize()) {
                         var logged by remember { mutableStateOf(prefs.contains("token")) }
@@ -170,7 +193,6 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
             val q = query
             if (q == null) {
                 Text("LM Line", Modifier.weight(1f).padding(start = 12.dp), color = Color.White, fontSize = 22.sp)
-                Tool(Icons.Default.PhotoCamera, "الكاميرا", onClick = later)
                 Tool(Icons.Default.Search, "بحث") { query = "" }
                 Box {
                     Tool(Icons.Default.MoreVert, "المزيد") { menu = true }
@@ -195,7 +217,7 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
                             Avatar(title)
                             Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                                 Text(title, fontSize = 17.sp)
-                                Text(c.getString("preview"), color = Color.Gray, maxLines = 1)
+                                Text(preview(c.getString("preview")), color = Color.Gray, maxLines = 1)
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(clock(c.optString("time")), color = if (unread > 0) Green else Color.Gray, fontSize = 12.sp)
@@ -242,14 +264,67 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
     var sending by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val state = rememberLazyListState()
+    val context = LocalContext.current
     val later = soon()
+    var emoji by remember { mutableStateOf(false) }
+    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var photo by remember { mutableStateOf<Uri?>(null) }
+    val voice = File(context.cacheDir, "voice.m4a")
+    fun upload(load: () -> Triple<String, String, ByteArray>) = scope.launch {
+        sending = true
+        attempt({ error = it }) {
+            val body = withContext(Dispatchers.IO) {
+                val (name, mime, bytes) = load()
+                check(bytes.size <= 5_000_000) { "الملف أكبر من 5 ميغابايت" }
+                JSONObject().put("name", name).put("mime", mime).put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                    .put("clientMessageId", UUID.randomUUID().toString())
+            }
+            call(prefs, "/api/v2/chats/$id/files", body)
+        }
+        sending = false
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) upload { readAttachment(context, uri) }
+    }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val uri = photo
+        if (ok && uri != null) upload { readAttachment(context, uri) }
+    }
+    fun takePhoto() {
+        val uri = shareUri(context, File(context.cacheDir, "camera.jpg"))
+        photo = uri
+        camera.launch(uri)
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) { runCatching {
+            @Suppress("DEPRECATION")
+            val r = MediaRecorder()
+            r.setAudioSource(MediaRecorder.AudioSource.MIC)
+            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            r.setOutputFile(voice.absolutePath)
+            r.prepare()
+            r.start()
+            recorder = r
+        }.onFailure { error = "تعذر التسجيل" }
+        } else { error = "اسمح بالميكروفون من إعدادات التطبيق" }
+    }
+    fun stopRecording(send: Boolean) {
+        val r = recorder ?: return
+        val ok = runCatching { r.stop() }.isSuccess
+        r.release()
+        recorder = null
+        if (send && ok) upload { Triple("voice.m4a", "audio/mp4", voice.readBytes()) }
+    }
+    DisposableEffect(Unit) { onDispose { recorder?.release() } }
     BackHandler(onBack = back)
     LaunchedEffect(id) {
         while (true) { attempt({ error = it }) { messages = call(prefs, "/api/v2/chats/$id/messages").items() }; delay(2000) }
     }
     LaunchedEffect(messages.size) { if (messages.isNotEmpty()) state.scrollToItem(messages.lastIndex) }
     fun send() {
-        if (draft.isBlank()) { later(); return }
+        if (recorder != null) { stopRecording(true); return }
+        if (draft.isBlank()) { if (!sending) permission.launch(Manifest.permission.RECORD_AUDIO); return }
         if (sending) return
         sending = true
         val text = draft
@@ -279,9 +354,11 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
                         val mine = m.getBoolean("mine")
                         Box(Modifier.fillMaxWidth().padding(vertical = 2.dp), if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
                             Column(Modifier.widthIn(max = 300.dp)
-                                .background(if (mine) Color(0xFFD9FDD3) else Color.White, RoundedCornerShape(10.dp))
+                                .background(if (mine) Color(0xFFD6E9FF) else Color.White, RoundedCornerShape(10.dp))
                                 .padding(10.dp, 5.dp), horizontalAlignment = Alignment.End) {
-                                Text(m.getString("body"), fontSize = 16.sp)
+                                val body = m.getString("body")
+                                if (body.startsWith("📎|")) Attachment(prefs, body)
+                                else SelectionContainer { Text(body, fontSize = 16.sp) }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(clock(m.getString("created_at")), color = Color.Gray, fontSize = 11.sp)
                                     if (mine) Icon(
@@ -294,24 +371,123 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
                     }
                 }
                 if (error.isNotEmpty()) Text(error, color = Color.Red)
+                if (sending) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (recorder != null) TextButton({ stopRecording(false) }, Modifier.background(Color.White)) {
+                    Text("● جارٍ التسجيل… اضغط هنا للإلغاء", color = Color.Red)
+                }
                 Row(Modifier.padding(6.dp), verticalAlignment = Alignment.Bottom) {
                     TextField(draft, { draft = it.take(10000); clientId = UUID.randomUUID().toString() },
                         Modifier.weight(1f), placeholder = { Text("مراسلة") }, maxLines = 5, shape = RoundedCornerShape(26.dp),
-                        leadingIcon = { Tool(Icons.Default.EmojiEmotions, "إيموجي", Color.Gray, later) },
+                        leadingIcon = { Tool(Icons.Default.EmojiEmotions, "إيموجي", Color.Gray) { emoji = !emoji } },
                         trailingIcon = {
                             Row {
-                                Tool(Icons.Default.AttachFile, "إرفاق", Color.Gray, later)
-                                if (draft.isEmpty()) Tool(Icons.Default.PhotoCamera, "الكاميرا", Color.Gray, later)
+                                Tool(Icons.Default.AttachFile, "إرفاق", Color.Gray) { picker.launch("*/*") }
+                                if (draft.isEmpty()) Tool(Icons.Default.PhotoCamera, "الكاميرا", Color.Gray) { takePhoto() }
                             }
                         },
                         colors = TextFieldDefaults.colors(focusedContainerColor = Color.White, unfocusedContainerColor = Color.White,
                             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
                     Box(Modifier.padding(start = 6.dp).size(52.dp).clip(CircleShape).background(Green).clickable { send() }, Alignment.Center) {
-                        Icon(if (draft.isBlank()) Icons.Default.Mic else Icons.AutoMirrored.Filled.Send,
+                        Icon(if (draft.isBlank() && recorder == null) Icons.Default.Mic else Icons.AutoMirrored.Filled.Send,
                             if (draft.isBlank()) "تسجيل صوتي" else "إرسال", tint = Color.White)
+                    }
+                }
+                if (emoji) LazyVerticalGrid(GridCells.Adaptive(46.dp), Modifier.height(220.dp).background(Color.White)) {
+                    items("😀 😁 😂 🤣 😊 😍 🥰 😘 😎 🤔 😴 😢 😭 😡 🥳 😇 🙄 😅 😉 🤝 👍 👎 👏 🙏 💪 👋 ✌️ 👌 ❤️ 💙 💔 🌹 🔥 ✨ 🎉 🎂 ☕ ⚽ 🚗 ✅".split(" ")) { e ->
+                        Text(e, Modifier.clickable { draft += e; clientId = UUID.randomUUID().toString() }.padding(9.dp), fontSize = 24.sp)
                     }
                 }
             }
         }
     }
+}
+
+private fun preview(body: String): String {
+    val p = body.split("|", limit = 4)
+    if (p.size < 4 || p[0] != "📎") return body
+    return when { p[2].startsWith("image/") -> "📷 صورة"; p[3] == "voice.m4a" -> "🎤 رسالة صوتية"; else -> "📄 ${p[3]}" }
+}
+
+private fun shareUri(context: Context, file: File): Uri = FileProvider.getUriForFile(context, "com.lmline.app.files", file)
+
+private fun readAttachment(context: Context, uri: Uri): Triple<String, String, ByteArray> {
+    val resolver = context.contentResolver
+    var name = "file"
+    var size = 0L
+    resolver.query(uri, null, null, null, null)?.use {
+        if (it.moveToFirst()) {
+            val n = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            val s = it.getColumnIndex(OpenableColumns.SIZE)
+            if (n >= 0) name = it.getString(n) ?: name
+            if (s >= 0) size = it.getLong(s)
+        }
+    }
+    name = name.replace("|", "_").takeLast(80)
+    val mime = resolver.getType(uri) ?: "application/octet-stream"
+    if (mime.startsWith("image/") && mime != "image/gif") {
+        val bitmap = if (Build.VERSION.SDK_INT >= 28) {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
+                val w = info.size.width
+                val h = info.size.height
+                val scale = minOf(1f, 1600f / maxOf(w, h))
+                decoder.setTargetSize((w * scale).toInt().coerceAtLeast(1), (h * scale).toInt().coerceAtLeast(1))
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            }
+        } else {
+            val options = BitmapFactory.Options().apply { inSampleSize = 4 }
+            resolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, options)!! }
+        }
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+        return Triple(name, "image/jpeg", out.toByteArray())
+    }
+    check(size <= 5_000_000) { "الملف أكبر من 5 ميغابايت" }
+    return Triple(name, mime, resolver.openInputStream(uri)!!.use { it.readBytes() })
+}
+
+@Composable
+private fun Attachment(prefs: SharedPreferences, body: String) {
+    val parts = body.split("|", limit = 4)
+    if (parts.size < 4) { Text(body); return }
+    val (_, fileId, mime, name) = parts
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var file by remember(fileId) { mutableStateOf<File?>(null) }
+    var error by remember { mutableStateOf("") }
+    var player by remember { mutableStateOf<MediaPlayer?>(null) }
+    DisposableEffect(fileId) { onDispose { player?.release() } }
+    suspend fun fetch(): File {
+        val target = File(context.cacheDir, fileId)
+        if (!target.exists()) {
+            val data = call(prefs, "/api/v2/files/$fileId").getString("data")
+            withContext(Dispatchers.IO) { target.writeBytes(Base64.decode(data, Base64.DEFAULT)) }
+        }
+        file = target
+        return target
+    }
+    fun open() = scope.launch {
+        attempt({ error = it }) {
+            val local = fetch()
+            if (mime.startsWith("audio/")) {
+                val current = player
+                if (current != null) { current.release(); player = null }
+                else { player = MediaPlayer().apply {
+                    setDataSource(local.absolutePath)
+                    setOnCompletionListener { it.release(); player = null }
+                    prepare()
+                    start()
+                } }
+            } else context.startActivity(Intent(Intent.ACTION_VIEW)
+                .setDataAndType(shareUri(context, local), mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        }
+    }
+    if (mime.startsWith("image/")) {
+        LaunchedEffect(fileId) { attempt({ error = it }) { fetch() } }
+        val image = remember(file) { file?.let { BitmapFactory.decodeFile(it.absolutePath)?.asImageBitmap() } }
+        if (image != null) Image(image, name, Modifier.widthIn(max = 260.dp).heightIn(max = 320.dp).clickable { open() })
+        else Text("📷 جارٍ التحميل…")
+    } else TextButton({ open() }) {
+        Text(if (name == "voice.m4a") (if (player == null) "▶  رسالة صوتية" else "⏹  إيقاف") else "📄 $name")
+    }
+    if (error.isNotEmpty()) Text(error, color = Color.Red, fontSize = 11.sp)
 }
