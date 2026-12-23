@@ -372,8 +372,14 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
                 }
                 if (error.isNotEmpty()) Text(error, color = Color.Red)
                 if (sending) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (recorder != null) TextButton({ stopRecording(false) }, Modifier.background(Color.White)) {
-                    Text("● جارٍ التسجيل… اضغط هنا للإلغاء", color = Color.Red)
+                if (recorder != null) {
+                    var elapsed by remember { mutableIntStateOf(0) }
+                    LaunchedEffect(Unit) { while (true) { delay(1000); elapsed += 1000 } }
+                    Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("● ${formatDuration(elapsed)}", Modifier.weight(1f), color = Color.Red)
+                        TextButton({ stopRecording(false) }) { Text("إلغاء التسجيل", color = Color.Red) }
+                    }
                 }
                 Row(Modifier.padding(6.dp), verticalAlignment = Alignment.Bottom) {
                     TextField(draft, { draft = it.take(10000); clientId = UUID.randomUUID().toString() },
@@ -481,6 +487,7 @@ private fun Attachment(prefs: SharedPreferences, body: String) {
                 .setDataAndType(shareUri(context, local), mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         }
     }
+    if (mime.startsWith("audio/")) { VoiceBar(fileId) { fetch() }; return }
     if (mime.startsWith("image/")) {
         LaunchedEffect(fileId) { attempt({ error = it }) { fetch() } }
         val image = remember(file) { file?.let { BitmapFactory.decodeFile(it.absolutePath)?.asImageBitmap() } }
