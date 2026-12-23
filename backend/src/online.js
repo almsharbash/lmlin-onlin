@@ -57,7 +57,7 @@ export function onlineRoutes(app, pool, secret) {
 
   app.get('/api/v2/chats', async req => {
     await delivered(req.userId);
-    const r = await pool.query(`SELECT c.id, o.username AS title, coalesce(l.body,'') AS preview,
+    const r = await pool.query(`SELECT c.id, o.username AS title, coalesce(l.body,'') AS preview, l.created_at AS time,
         (SELECT count(*)::int FROM messages x WHERE x.conversation_id=c.id AND x.sender_id<>$1
           AND (me.read_at IS NULL OR x.created_at>me.read_at)) AS unread
       FROM conversation_members me JOIN conversations c ON c.id=me.conversation_id AND c.kind='direct'
