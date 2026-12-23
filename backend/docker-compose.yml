@@ -1,0 +1,17 @@
+services:
+  db:
+    image: postgres:16
+    environment: { POSTGRES_PASSWORD: lmline, POSTGRES_DB: lmline }
+    volumes: ["./db/migrations:/docker-entrypoint-initdb.d:ro", "data:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"], interval: 3s, retries: 20 }
+  api:
+    image: node:22
+    working_dir: /app
+    volumes: ["./:/app"]
+    command: sh -c "npm install && npm start"
+    environment:
+      DATABASE_URL: postgres://postgres:lmline@db:5432/lmline
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET to 32+ random characters}
+    ports: ["8080:8080"]
+    depends_on: { db: { condition: service_healthy } }
+volumes: { data: {} }
