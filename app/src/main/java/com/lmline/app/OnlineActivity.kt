@@ -180,6 +180,7 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
     var query by remember { mutableStateOf<String?>(null) }
     var name by remember { mutableStateOf("") }
     var adding by remember { mutableStateOf(false) }
+    var grouping by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var tab by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf("") }
@@ -198,6 +199,7 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
                     Tool(Icons.Default.MoreVert, "المزيد") { menu = true }
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem({ Text("محادثة جديدة") }, { menu = false; adding = true })
+                        DropdownMenuItem({ Text("مجموعة جديدة") }, { menu = false; grouping = true })
                         DropdownMenuItem({ Text("تسجيل الخروج") }, { menu = false; logout() })
                     }
                 }
@@ -238,6 +240,15 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
             }
         }
     }
+    if (grouping) GroupDialog({ grouping = false }) { title, members ->
+        grouping = false
+        scope.launch {
+            attempt({ error = it }) {
+                val r = call(prefs, "/api/v2/groups", JSONObject().put("title", title).put("usernames", org.json.JSONArray(members)))
+                open(r.getString("id") to title)
+            }
+        }
+    }
     if (adding) AlertDialog(
         onDismissRequest = { adding = false },
         title = { Text("محادثة جديدة") },
@@ -266,6 +277,12 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
     val state = rememberLazyListState()
     val context = LocalContext.current
     val later = soon()
+    var subtitle by remember { mutableStateOf("") }
+    var group by remember { mutableStateOf(false) }
+    var reply by remember { mutableStateOf<String?>(null) }
+    var search by remember { mutableStateOf<String?>(null) }
+    var more by remember { mutableStateOf(false) }
+    val shown = search?.let { q -> messages.filter { it.getString("body").contains(q, true) } } ?: messages
     var emoji by remember { mutableStateOf(false) }
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var photo by remember { mutableStateOf<Uri?>(null) }
@@ -319,7 +336,11 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
     DisposableEffect(Unit) { onDispose { recorder?.release() } }
     BackHandler(onBack = back)
     LaunchedEffect(id) {
-        while (true) { attempt({ error = it }) { messages = call(prefs, "/api/v2/chats/$id/messages").items() }; delay(2000) }
+        while (true) { attempt({ error = it }) { val r = call(prefs, "/api/v2/chats/$id/messages")
+            messages = r.items()
+            group = r.optBoolean("group")
+            subtitle = if (group) r.optString("members") else if (r.optBoolean("online")) "متصل الآن"
+                else clock(r.optString("lastSeen")).let { if (it.isEmpty()) "" else "آخر ظهور $it" } }; delay(2000) }
     }
     LaunchedEffect(messages.size) { if (messages.isNotEmpty()) state.scrollToItem(messages.lastIndex) }
     fun send() {
@@ -327,12 +348,14 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
         if (draft.isBlank()) { if (!sending) permission.launch(Manifest.permission.RECORD_AUDIO); return }
         if (sending) return
         sending = true
-        val text = draft
+        val typed = draft
+        val quoted = reply
+        val text = if (quoted != null) "↩$quoted$REPLY_MARK\n${typed.take(9800)}" else typed
         val messageId = clientId
         scope.launch {
             attempt({ error = it }) {
                 call(prefs, "/api/v1/conversations/$id/messages", JSONObject().put("clientMessageId", messageId).put("body", text))
-                if (draft == text) { draft = ""; clientId = UUID.randomUUID().toString() }
+                if (draft == typed) { draft = ""; reply = null; clientId = UUID.randomUUID().toString() }
             }
             sending = false
         }
@@ -341,36 +364,45 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
         Bar {
             Tool(Icons.AutoMirrored.Filled.ArrowBack, "رجوع", onClick = back)
             Avatar(title, 38)
-            Text(title, Modifier.weight(1f).padding(horizontal = 10.dp), color = Color.White, fontSize = 19.sp, maxLines = 1)
+            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                val q = search
+                if (q != null) TextField(q, { search = it }, Modifier.fillMaxWidth(), placeholder = { Text("بحث") }, singleLine = true)
+                else {
+                    Text(title, color = Color.White, fontSize = 18.sp, maxLines = 1)
+                    if (subtitle.isNotEmpty()) Text(subtitle, color = Color.White, fontSize = 12.sp, maxLines = 1)
+                }
+            }
             Tool(Icons.Default.Videocam, "مكالمة فيديو", onClick = later)
             Tool(Icons.Default.Call, "مكالمة صوتية", onClick = later)
-            Tool(Icons.Default.MoreVert, "المزيد", onClick = later)
+            Box {
+                Tool(Icons.Default.MoreVert, "المزيد") { more = true }
+                DropdownMenu(more, { more = false }) {
+                    DropdownMenuItem({ Text(if (search == null) "بحث" else "إغلاق البحث") },
+                        { more = false; search = if (search == null) "" else null })
+                }
+            }
         }
         Box(Modifier.weight(1f)) {
             Image(painterResource(R.drawable.chat_bg), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
             Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
                 LazyColumn(Modifier.weight(1f).padding(horizontal = 10.dp), state) {
-                    items(messages, key = { it.getString("id") }) { m ->
-                        val mine = m.getBoolean("mine")
-                        Box(Modifier.fillMaxWidth().padding(vertical = 2.dp), if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
-                            Column(Modifier.widthIn(max = 300.dp)
-                                .background(if (mine) Color(0xFFD6E9FF) else Color.White, RoundedCornerShape(10.dp))
-                                .padding(10.dp, 5.dp), horizontalAlignment = Alignment.End) {
-                                val body = m.getString("body")
-                                if (body.startsWith("📎|")) Attachment(prefs, body)
-                                else SelectionContainer { Text(body, fontSize = 16.sp) }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(clock(m.getString("created_at")), color = Color.Gray, fontSize = 11.sp)
-                                    if (mine) Icon(
-                                        if (m.getInt("status") == 0) Icons.Default.Done else Icons.Default.DoneAll, null,
-                                        Modifier.padding(start = 3.dp).size(16.dp),
-                                        tint = if (m.getInt("status") == 2) Color(0xFF34B7F1) else Color.Gray)
+                    items(shown, key = { it.getString("id") }) { m ->
+                        MessageBubble(m, group, clock(m.getString("created_at")),
+                            onReply = { reply = it; clientId = UUID.randomUUID().toString() },
+                            onDelete = {
+                                scope.launch {
+                                    attempt({ error = it }) { call(prefs, "/api/v2/messages/${m.getString("id")}/delete", JSONObject()) }
                                 }
-                            }
-                        }
+                            }) { Attachment(prefs, it) }
                     }
                 }
                 if (error.isNotEmpty()) Text(error, color = Color.Red)
+                reply?.let {
+                    Row(Modifier.fillMaxWidth().background(Color.White).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("رد على: $it", Modifier.weight(1f), maxLines = 1, color = Green)
+                        Tool(Icons.Default.Close, "إلغاء الرد", Color.Gray) { reply = null; clientId = UUID.randomUUID().toString() }
+                    }
+                }
                 if (sending) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (recorder != null) {
                     var elapsed by remember { mutableIntStateOf(0) }
@@ -409,6 +441,7 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
 }
 
 private fun preview(body: String): String {
+    if (body.startsWith("↩") && body.contains(REPLY_MARK)) return preview(body.substringAfter(REPLY_MARK).trimStart())
     val p = body.split("|", limit = 4)
     if (p.size < 4 || p[0] != "📎") return body
     return when { p[2].startsWith("image/") -> "📷 صورة"; p[3] == "voice.m4a" -> "🎤 رسالة صوتية"; else -> "📄 ${p[3]}" }

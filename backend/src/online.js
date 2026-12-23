@@ -80,16 +80,38 @@ export function onlineRoutes(app, pool, secret) {
     } catch (e) { await db.query('ROLLBACK'); throw e; } finally { db.release(); }
   });
 
+  app.post('/api/v2/groups', async (req, reply) => {
+    const title = String(req.body?.title ?? '').trim();
+    const names = Array.isArray(req.body?.usernames) ? [...new Set(req.body.usernames.map(n => String(n).trim().toLowerCase()))] : [];
+    if (!title || title.length > 60 || !names.length || names.length > 99) return fail(reply, 400, 'أدخل اسم المجموعة وأعضاءها');
+    const found = (await pool.query('SELECT user_id, username FROM credentials WHERE username = ANY($1::text[])', [names])).rows;
+    if (found.length !== names.length) return fail(reply, 404, 'غير مسجل: ' + names.filter(n => !found.some(f => f.username === n)).join('، '));
+    const id = randomUUID();
+    const ids = [...new Set([req.userId, ...found.map(f => f.user_id)])];
+    await pool.query(`WITH c AS (INSERT INTO conversations (id,kind,title,created_by) VALUES ($1,'group',$2,$3) RETURNING id)
+      INSERT INTO conversation_members (conversation_id,user_id) SELECT c.id, unnest($4::uuid[]) FROM c`, [id, title, req.userId, ids]);
+    return { id };
+  });
+
+  app.post('/api/v2/messages/:mid/delete', async (req, reply) => {
+    const old = (await pool.query('SELECT body FROM messages WHERE id=$1 AND sender_id=$2', [req.params.mid, req.userId])).rows[0];
+    if (!old) return fail(reply, 404, 'الرسالة غير موجودة');
+    await pool.query('UPDATE messages SET body=$2 WHERE id=$1', [req.params.mid, '🚫 تم حذف هذه الرسالة']);
+    if (old.body.startsWith('📎|')) await pool.query('DELETE FROM files WHERE id::text=$1', [old.body.split('|')[1]]);
+    return { ok: true };
+  });
+
   app.get('/api/v2/chats', async req => {
     await delivered(req.userId);
-    const r = await pool.query(`SELECT c.id, o.username AS title, coalesce(l.body,'') AS preview, l.created_at AS time,
+    const r = await pool.query(`SELECT c.id,
+        coalesce(c.title, (SELECT o.username FROM conversation_members om JOIN credentials o ON o.user_id=om.user_id
+          WHERE om.conversation_id=c.id AND om.user_id<>$1 LIMIT 1), '') AS title,
+        coalesce(l.body,'') AS preview, l.created_at AS time,
         (SELECT count(*)::int FROM messages x WHERE x.conversation_id=c.id AND x.sender_id<>$1
           AND (me.read_at IS NULL OR x.created_at>me.read_at)) AS unread
-      FROM conversation_members me JOIN conversations c ON c.id=me.conversation_id AND c.kind='direct'
-      JOIN conversation_members om ON om.conversation_id=c.id AND om.user_id<>$1
-      JOIN credentials o ON o.user_id=om.user_id
+      FROM conversation_members me JOIN conversations c ON c.id=me.conversation_id
       LEFT JOIN LATERAL (SELECT body, created_at FROM messages WHERE conversation_id=c.id ORDER BY created_at DESC LIMIT 1) l ON true
-      WHERE me.user_id=$1 ORDER BY l.created_at DESC NULLS LAST`, [req.userId]);
+      WHERE me.user_id=$1 ORDER BY coalesce(l.created_at, c.created_at) DESC`, [req.userId]);
     return { items: r.rows };
   });
 
@@ -98,10 +120,17 @@ export function onlineRoutes(app, pool, secret) {
       [req.params.id, req.userId]);
     if (!mine.rowCount) return fail(reply, 404, 'المحادثة غير موجودة');
     await delivered(req.userId);
-    const r = await pool.query(`SELECT * FROM (SELECT m.id, m.body, m.sender_id=$2 AS mine, m.created_at,
-        CASE WHEN m.created_at<=o.read_at THEN 2 WHEN m.created_at<=o.delivered_at THEN 1 ELSE 0 END AS status
-      FROM messages m JOIN conversation_members o ON o.conversation_id=m.conversation_id AND o.user_id<>$2
-      WHERE m.conversation_id=$1 ORDER BY m.created_at DESC LIMIT 100) t ORDER BY created_at`, [req.params.id, req.userId]);
-    return { items: r.rows };
+    const r = await pool.query(`SELECT * FROM (SELECT m.id, m.body, m.sender_id=$2 AS mine, m.created_at, s.username AS sender,
+        CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_members o WHERE o.conversation_id=m.conversation_id AND o.user_id<>$2
+               AND (o.read_at IS NULL OR o.read_at<m.created_at)) THEN 2
+             WHEN NOT EXISTS (SELECT 1 FROM conversation_members o WHERE o.conversation_id=m.conversation_id AND o.user_id<>$2
+               AND (o.delivered_at IS NULL OR o.delivered_at<m.created_at)) THEN 1 ELSE 0 END AS status
+      FROM messages m LEFT JOIN credentials s ON s.user_id=m.sender_id
+      WHERE m.conversation_id=$1 ORDER BY m.created_at DESC LIMIT 200) t ORDER BY created_at`, [req.params.id, req.userId]);
+    const info = (await pool.query(`SELECT c.kind='group' AS "group", string_agg(u.username, '، ') AS members,
+        max(m.delivered_at) AS "lastSeen", coalesce(max(m.delivered_at) > now() - interval '10 seconds', false) AS online
+      FROM conversations c JOIN conversation_members m ON m.conversation_id=c.id AND m.user_id<>$2
+      JOIN credentials u ON u.user_id=m.user_id WHERE c.id=$1 GROUP BY c.kind`, [req.params.id, req.userId])).rows[0];
+    return { items: r.rows, ...info };
   });
 }

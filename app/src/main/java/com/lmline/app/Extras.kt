@@ -1,0 +1,89 @@
+package com.lmline.app
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.json.JSONObject
+
+const val REPLY_MARK = '\u2063'
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun MessageBubble(
+    m: JSONObject, group: Boolean, time: String,
+    onReply: (String) -> Unit, onDelete: () -> Unit, attachment: @Composable (String) -> Unit
+) {
+    val mine = m.getBoolean("mine")
+    val raw = m.getString("body")
+    val isReply = raw.startsWith("↩") && raw.contains(REPLY_MARK)
+    val quote = if (isReply) raw.substring(1).substringBefore(REPLY_MARK) else null
+    val body = if (isReply) raw.substringAfter(REPLY_MARK).trimStart() else raw
+    var menu by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
+    Box(Modifier.fillMaxWidth().padding(vertical = 2.dp), if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
+        Box {
+            Column(Modifier.widthIn(max = 300.dp)
+                .background(if (mine) Color(0xFFD6E9FF) else Color.White, RoundedCornerShape(10.dp))
+                .combinedClickable(onClick = {}, onLongClick = { menu = true })
+                .padding(10.dp, 5.dp), horizontalAlignment = Alignment.End) {
+                if (group && !mine) Text(m.optString("sender"), color = Color(0xFF1565C0), fontSize = 13.sp)
+                if (quote != null) Text(quote, Modifier.background(Color(0x141565C0), RoundedCornerShape(6.dp)).padding(8.dp),
+                    color = Color.DarkGray, fontSize = 13.sp, maxLines = 2)
+                if (body.startsWith("📎|")) attachment(body) else Text(body, fontSize = 16.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(time, color = Color.Gray, fontSize = 11.sp)
+                    if (mine) Icon(if (m.getInt("status") == 0) Icons.Filled.Done else Icons.Filled.DoneAll, null,
+                        Modifier.padding(start = 3.dp).size(16.dp),
+                        tint = if (m.getInt("status") == 2) Color(0xFF34B7F1) else Color.Gray)
+                }
+            }
+            DropdownMenu(menu, { menu = false }) {
+                val plain = if (body.startsWith("📎|")) "📎 مرفق" else body
+                DropdownMenuItem({ Text("رد") }, { menu = false; onReply(plain.replace('\n', ' ').take(100)) })
+                DropdownMenuItem({ Text("نسخ") }, { menu = false; clipboard.setText(AnnotatedString(plain)) })
+                if (mine) DropdownMenuItem({ Text("حذف للجميع") }, { menu = false; confirm = true })
+            }
+        }
+    }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("حذف الرسالة للجميع؟") },
+        confirmButton = { TextButton({ confirm = false; onDelete() }) { Text("حذف") } },
+        dismissButton = { TextButton({ confirm = false }) { Text("إلغاء") } }
+    )
+}
+
+@Composable
+fun GroupDialog(dismiss: () -> Unit, create: (String, List<String>) -> Unit) {
+    var title by remember { mutableStateOf("") }
+    var members by remember { mutableStateOf("") }
+    val list = members.split(" ", ",", "،", "\n").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("مجموعة جديدة") },
+        text = {
+            Column {
+                OutlinedTextField(title, { title = it.take(60) }, label = { Text("اسم المجموعة") }, singleLine = true)
+                OutlinedTextField(members, { members = it }, label = { Text("أسماء الأعضاء، بينها مسافة") })
+            }
+        },
+        confirmButton = {
+            TextButton({ create(title.trim(), list) }, enabled = title.isNotBlank() && list.isNotEmpty()) { Text("إنشاء") }
+        }
+    )
+}
