@@ -47,7 +47,7 @@ class NotifyService : Service() {
                     }
                     seen = items.associate { it.getString("id") to it.getInt("unread") }
                 } catch (e: CancellationException) { throw e } catch (e: Exception) { }
-                delay(5000)
+                delay(30000)
             }
             stopSelf()
         }

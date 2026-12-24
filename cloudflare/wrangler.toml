@@ -1,0 +1,8 @@
+name = "lmline"
+main = "src/worker.js"
+compatibility_date = "2026-01-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "lmline"
+database_id = "DB_ID"
