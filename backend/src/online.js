@@ -101,6 +101,31 @@ export function onlineRoutes(app, pool, secret) {
     return { ok: true };
   });
 
+  const avatarTable = () => pool.query(`CREATE TABLE IF NOT EXISTS avatars (
+    user_id UUID PRIMARY KEY REFERENCES app_users(id) ON DELETE CASCADE, data TEXT NOT NULL)`);
+
+  app.get('/api/v2/users', async req => {
+    await avatarTable();
+    const r = await pool.query(`SELECT c.username, coalesce(nullif(u.display_name,''), c.username) AS name, u.about,
+        a.data AS avatar, c.user_id=$1 AS me
+      FROM credentials c JOIN app_users u ON u.id=c.user_id LEFT JOIN avatars a ON a.user_id=c.user_id
+      ORDER BY name LIMIT 200`, [req.userId]);
+    return { items: r.rows };
+  });
+
+  app.post('/api/v2/me', { bodyLimit: 256 * 1024 }, async (req, reply) => {
+    const { name, about, avatar } = req.body ?? {};
+    const bad = (v, max) => v !== undefined && (typeof v !== 'string' || v.length > max);
+    if (bad(name, 60) || bad(about, 280) || bad(avatar, 200000)) return fail(reply, 400, 'بيانات غير صالحة');
+    await pool.query('UPDATE app_users SET display_name=coalesce($2,display_name), about=coalesce($3,about), updated_at=now() WHERE id=$1',
+      [req.userId, name?.trim() ?? null, about ?? null]);
+    if (avatar) {
+      await avatarTable();
+      await pool.query('INSERT INTO avatars (user_id,data) VALUES ($1,$2) ON CONFLICT (user_id) DO UPDATE SET data=EXCLUDED.data', [req.userId, avatar]);
+    }
+    return { ok: true };
+  });
+
   app.get('/api/v2/chats', async req => {
     await delivered(req.userId);
     const r = await pool.query(`SELECT c.id,

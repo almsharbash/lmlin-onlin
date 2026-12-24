@@ -66,11 +66,11 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.util.UUID
 
-private val Green = Color(0xFF1565C0)
+val Green = Color(0xFF1565C0)
 private val http = OkHttpClient.Builder()
     .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS).writeTimeout(60, java.util.concurrent.TimeUnit.SECONDS).build()
 
-private suspend fun call(prefs: SharedPreferences, path: String, body: JSONObject? = null): JSONObject =
+suspend fun call(prefs: SharedPreferences, path: String, body: JSONObject? = null): JSONObject =
     withContext(Dispatchers.IO) {
         val builder = Request.Builder().url(prefs.getString("url", "")!!.trim().trimEnd('/') + path)
         prefs.getString("token", null)?.let { builder.header("Authorization", "Bearer $it") }
@@ -82,9 +82,9 @@ private suspend fun call(prefs: SharedPreferences, path: String, body: JSONObjec
         }
     }
 
-private fun JSONObject.items() = getJSONArray("items").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+fun JSONObject.items() = getJSONArray("items").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
 
-private suspend fun attempt(onError: (String) -> Unit, block: suspend () -> Unit) {
+suspend fun attempt(onError: (String) -> Unit, block: suspend () -> Unit) {
     try { block(); onError("") }
     catch (e: CancellationException) { throw e }
     catch (e: Exception) { onError(e.message ?: "تعذر الاتصال") }
@@ -105,7 +105,7 @@ class OnlineActivity : ComponentActivity() {
                         when {
                             !logged -> Login(prefs) { logged = true }
                             open == null -> Chats(prefs, { chat = it }) {
-                                prefs.edit().remove("token").apply(); logged = false
+                                prefs.edit().remove("token").apply(); clearCache(prefs); logged = false
                             }
                             else -> Chat(prefs, open.first, open.second) { chat = null }
                         }
@@ -116,31 +116,33 @@ class OnlineActivity : ComponentActivity() {
     }
 }
 
-private fun clock(iso: String): String = runCatching {
+fun clock(iso: String): String = runCatching {
     val input = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
     SimpleDateFormat("h:mm a", Locale.getDefault()).format(input.parse(iso)!!)
 }.getOrDefault("")
 
 @Composable
-private fun soon(): () -> Unit {
+fun soon(): () -> Unit {
     val context = LocalContext.current
     return { Toast.makeText(context, "قريباً", Toast.LENGTH_SHORT).show() }
 }
 
 @Composable
-private fun Tool(icon: ImageVector, label: String, tint: Color = Color.White, onClick: () -> Unit) {
+fun Tool(icon: ImageVector, label: String, tint: Color = Color.White, onClick: () -> Unit) {
     IconButton(onClick) { Icon(icon, label, tint = tint) }
 }
 
 @Composable
-private fun Avatar(name: String, size: Int = 50) {
+fun Avatar(name: String, size: Int = 50) {
     Box(Modifier.size(size.dp).clip(CircleShape).background(Color(0xFFCFD8DC)), Alignment.Center) {
-        Text(name.take(1).uppercase(), color = Color.White, fontSize = (size / 2).sp)
+        val photo = avatars[name]
+        if (photo != null) Image(photo, name, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        else Text(name.take(1).uppercase(), color = Color.White, fontSize = (size / 2).sp)
     }
 }
 
 @Composable
-private fun Bar(content: @Composable RowScope.() -> Unit) {
+fun Bar(content: @Composable RowScope.() -> Unit) {
     Row(Modifier.fillMaxWidth().background(Green).statusBarsPadding().height(60.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically, content = content)
 }
@@ -155,6 +157,7 @@ private fun Login(prefs: SharedPreferences, done: () -> Unit) {
     fun auth(mode: String) = scope.launch {
         attempt({ error = it }) {
             prefs.edit().putString("url", url).remove("token").apply()
+            clearCache(prefs)
             val r = call(prefs, "/auth/$mode", JSONObject().put("username", user).put("password", pass))
             prefs.edit().putString("token", r.getString("token")).apply()
             done()
@@ -176,19 +179,23 @@ private fun Login(prefs: SharedPreferences, done: () -> Unit) {
 
 @Composable
 private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit, logout: () -> Unit) {
-    var list by remember { mutableStateOf(emptyList<JSONObject>()) }
+    var list by remember { mutableStateOf(cached(prefs, "chats")) }
     var query by remember { mutableStateOf<String?>(null) }
     var name by remember { mutableStateOf("") }
     var adding by remember { mutableStateOf(false) }
     var grouping by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var page by remember { mutableStateOf<String?>(null) }
     var tab by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val later = soon()
     LaunchedEffect(Unit) {
-        while (true) { attempt({ error = it }) { list = call(prefs, "/api/v2/chats").items() }; delay(3000) }
+        while (true) { attempt({ error = it }) { val r = call(prefs, "/api/v2/chats"); saveCache(prefs, "chats", r); list = r.items() }; delay(3000) }
     }
+    LaunchedEffect(Unit) { attempt({}) { loadUsers(prefs) } }
+    if (page == "contacts") { ContactsPage(prefs, { page = null }, open); return }
+    if (page == "settings") { SettingsPage(prefs, { page = null }, logout); return }
     Column(Modifier.fillMaxSize()) {
         Bar {
             val q = query
@@ -200,7 +207,7 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem({ Text("محادثة جديدة") }, { menu = false; adding = true })
                         DropdownMenuItem({ Text("مجموعة جديدة") }, { menu = false; grouping = true })
-                        DropdownMenuItem({ Text("تسجيل الخروج") }, { menu = false; logout() })
+                        DropdownMenuItem({ Text("الإعدادات") }, { menu = false; page = "settings" })
                     }
                 }
             } else {
@@ -228,7 +235,7 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
                         }
                     }
                 }
-                FloatingActionButton({ adding = true }, Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                FloatingActionButton({ page = "contacts" }, Modifier.align(Alignment.BottomEnd).padding(16.dp),
                     containerColor = Green, contentColor = Color.White) { Icon(Icons.AutoMirrored.Filled.Chat, "محادثة جديدة") }
             } else Text("قريباً", Modifier.align(Alignment.Center), color = Color.Gray)
             if (error.isNotEmpty()) Text(error, Modifier.align(Alignment.BottomCenter).padding(8.dp), color = Color.Red)
@@ -268,7 +275,7 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
 
 @Composable
 private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -> Unit) {
-    var messages by remember { mutableStateOf(emptyList<JSONObject>()) }
+    var messages by remember { mutableStateOf(cached(prefs, "msg_$id")) }
     var draft by remember { mutableStateOf("") }
     var clientId by remember { mutableStateOf(UUID.randomUUID().toString()) }
     var error by remember { mutableStateOf("") }
@@ -338,6 +345,7 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
     LaunchedEffect(id) {
         while (true) { attempt({ error = it }) { val r = call(prefs, "/api/v2/chats/$id/messages")
             messages = r.items()
+            saveCache(prefs, "msg_$id", r)
             group = r.optBoolean("group")
             subtitle = if (group) r.optString("members") else if (r.optBoolean("online")) "متصل الآن"
                 else clock(r.optString("lastSeen")).let { if (it.isEmpty()) "" else "آخر ظهور $it" } }; delay(2000) }
@@ -449,7 +457,7 @@ private fun preview(body: String): String {
 
 private fun shareUri(context: Context, file: File): Uri = FileProvider.getUriForFile(context, "com.lmline.app.files", file)
 
-private fun readAttachment(context: Context, uri: Uri): Triple<String, String, ByteArray> {
+fun readAttachment(context: Context, uri: Uri): Triple<String, String, ByteArray> {
     val resolver = context.contentResolver
     var name = "file"
     var size = 0L
