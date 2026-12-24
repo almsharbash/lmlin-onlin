@@ -93,13 +93,20 @@ suspend fun attempt(onError: (String) -> Unit, block: suspend () -> Unit) {
 }
 
 class OnlineActivity : ComponentActivity() {
-    override fun onStart() { super.onStart(); appVisible = true }
-    override fun onStop() { appVisible = false; super.onStop() }
+    private var stoppedAt = 0L
+    override fun onStart() {
+        super.onStart()
+        appVisible = true
+        if (stoppedAt > 0 && System.currentTimeMillis() - stoppedAt > 60_000 &&
+            getSharedPreferences("session", MODE_PRIVATE).contains("pin")) appLocked.value = true
+    }
+    override fun onStop() { appVisible = false; stoppedAt = System.currentTimeMillis(); super.onStop() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("session", MODE_PRIVATE)
         androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
+        if (savedInstanceState == null) appLocked.value = prefs.contains("pin")
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary = Green, background = Color.White, secondaryContainer = Color(0xFFD6E9FF), surface = Color.White)) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -122,6 +129,10 @@ class OnlineActivity : ComponentActivity() {
                                 prefs.edit().remove("token").apply(); clearCache(prefs); logged = false
                             }
                             else -> Chat(prefs, open.first, open.second) { chat = null }
+                        }
+                        if (logged && appLocked.value) LockScreen(prefs) {
+                            prefs.edit().remove("token").remove("pin").apply(); clearCache(prefs)
+                            appLocked.value = false; chat = null; logged = false
                         }
                     }
                 }
@@ -330,6 +341,8 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
     val shown = search?.let { q -> messages.filter { it.getString("body").contains(q, true) } } ?: messages
     var lastTyping by remember { mutableLongStateOf(0L) }
     var forward by remember { mutableStateOf<String?>(null) }
+    var info by remember { mutableStateOf(false) }
+    var blocked by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<String?>(null) }
     var emoji by remember { mutableStateOf(false) }
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
@@ -388,6 +401,7 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
             messages = r.items()
             saveCache(prefs, "msg_$id", r)
             group = r.optBoolean("group")
+            blocked = r.optBoolean("blocked")
             val typing = r.optString("typing")
             subtitle = if (typing.isNotEmpty()) "$typing يكتب الآن…" else if (group) r.optString("members") else if (r.optBoolean("online")) "متصل الآن"
                 else clock(r.optString("lastSeen")).let { if (it.isEmpty()) "" else "آخر ظهور $it" } }; delay(2000) }
@@ -421,6 +435,7 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
             sending = false
         }
     }
+    if (info) GroupInfoDialog(prefs, id, { info = false }) { info = false; back() }
     forward?.let { mid ->
         ForwardDialog(cached(prefs, "chats"), { forward = null }) { target ->
             forward = null
@@ -446,6 +461,15 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
             Box {
                 Tool(Icons.Default.MoreVert, "المزيد") { more = true }
                 DropdownMenu(more, { more = false }) {
+                    if (group) DropdownMenuItem({ Text("معلومات المجموعة") }, { more = false; info = true })
+                    else DropdownMenuItem({ Text(if (blocked) "إلغاء الحظر" else "حظر") }, {
+                        more = false
+                        scope.launch {
+                            attempt({ error = it }) {
+                                blocked = call(prefs, "/api/v2/chats/$id/block", JSONObject().put("blocked", !blocked)).getBoolean("blocked")
+                            }
+                        }
+                    })
                     DropdownMenuItem({ Text(if (search == null) "بحث" else "إغلاق البحث") },
                         { more = false; search = if (search == null) "" else null })
                 }
@@ -459,6 +483,11 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
                         MessageBubble(m, group, clock(m.getString("created_at")),
                             onReply = { reply = it; clientId = UUID.randomUUID().toString() },
                             onEdit = { editing = m.getString("id"); reply = null; draft = it },
+                            onReact = { e ->
+                                scope.launch {
+                                    attempt({ error = it }) { call(prefs, "/api/v2/messages/${m.getString("id")}/react", JSONObject().put("emoji", e)) }
+                                }
+                            },
                             onForward = { forward = m.getString("id") },
                             onDelete = {
                                 scope.launch {

@@ -153,6 +153,7 @@ fun SettingsPage(prefs: SharedPreferences, back: () -> Unit, logout: () -> Unit)
             Button({ save(JSONObject().put("name", name).put("about", about)) }, Modifier.fillMaxWidth(), enabled = loaded) { Text("حفظ") }
             if (status.isNotEmpty()) Text(status, color = Green)
             HorizontalDivider()
+            PinSetting(prefs)
             TextButton({
                 context.cacheDir.listFiles()?.forEach { it.delete() }
                 clearCache(prefs)

@@ -25,7 +25,7 @@ const val REPLY_MARK = '\u2063'
 @Composable
 fun MessageBubble(
     m: JSONObject, group: Boolean, time: String,
-    onReply: (String) -> Unit, onEdit: (String) -> Unit, onForward: () -> Unit, onDelete: () -> Unit, attachment: @Composable (String) -> Unit
+    onReply: (String) -> Unit, onEdit: (String) -> Unit, onForward: () -> Unit, onReact: (String) -> Unit, onDelete: () -> Unit, attachment: @Composable (String) -> Unit
 ) {
     val mine = m.getBoolean("mine")
     val raw = m.getString("body")
@@ -47,6 +47,7 @@ fun MessageBubble(
                 if (quote != null) Text(quote, Modifier.background(Color(0x141565C0), RoundedCornerShape(6.dp)).padding(8.dp),
                     color = Color.DarkGray, fontSize = 13.sp, maxLines = 2)
                 if (body.startsWith("📎|")) attachment(body) else Text(body, fontSize = 16.sp)
+                if (!m.isNull("reactions")) Text(m.optString("reactions"), Modifier.background(Color.White, RoundedCornerShape(10.dp)).padding(horizontal = 6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (edited) "معدّلة · $time" else time, color = Color.Gray, fontSize = 11.sp)
                     if (mine) Icon(if (m.getInt("status") == 0) Icons.Filled.Done else Icons.Filled.DoneAll, null,
@@ -55,6 +56,9 @@ fun MessageBubble(
                 }
             }
             DropdownMenu(menu, { menu = false }) {
+                Row { listOf("👍", "❤️", "😂", "😮", "😢", "🙏").forEach { e ->
+                    TextButton({ menu = false; onReact(e) }, Modifier.width(44.dp), contentPadding = PaddingValues(0.dp)) { Text(e, fontSize = 22.sp) }
+                } }
                 val plain = if (body.startsWith("📎|")) "📎 مرفق" else body
                 DropdownMenuItem({ Text("رد") }, { menu = false; onReply(plain.replace('\n', ' ').take(100)) })
                 DropdownMenuItem({ Text("نسخ") }, { menu = false; clipboard.setText(AnnotatedString(plain)) })

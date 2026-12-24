@@ -192,6 +192,76 @@ export function onlineRoutes(app, pool, secret) {
     return { ok: true };
   });
 
+  const extraTables = () => pool.query(`
+    CREATE TABLE IF NOT EXISTS reactions (message_id UUID NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+      user_id UUID NOT NULL, emoji TEXT NOT NULL, PRIMARY KEY (message_id, user_id));
+    CREATE TABLE IF NOT EXISTS blocks (blocker UUID NOT NULL, blocked UUID NOT NULL, PRIMARY KEY (blocker, blocked))`);
+  const userId = async name => (await pool.query('SELECT user_id FROM credentials WHERE username=$1',
+    [String(name ?? '').trim().toLowerCase()])).rows[0]?.user_id;
+  const groupOf = async (chat, user) => (await pool.query(`SELECT c.created_by=$2 AS admin FROM conversations c
+    JOIN conversation_members m ON m.conversation_id=c.id AND m.user_id=$2 WHERE c.id=$1 AND c.kind='group'`, [chat, user])).rows[0];
+
+  app.addHook('preHandler', async (req, reply) => {
+    if (req.method !== 'POST' || !req.userId) return;
+    const chat = req.url.match(/\/(?:conversations|chats)\/([^/]+)\/(?:messages|files)/)?.[1] ??
+      (req.url.endsWith('/forward') ? req.body?.chatId : null);
+    if (!chat) return;
+    await extraTables();
+    const hit = await pool.query(`SELECT 1 FROM conversations c
+      JOIN conversation_members o ON o.conversation_id=c.id AND o.user_id<>$2
+      JOIN blocks b ON (b.blocker=$2 AND b.blocked=o.user_id) OR (b.blocker=o.user_id AND b.blocked=$2)
+      WHERE c.id=$1 AND c.kind='direct'`, [chat, req.userId]);
+    if (hit.rowCount) return fail(reply, 403, 'لا يمكن الإرسال: المحادثة محظورة');
+  });
+
+  app.post('/api/v2/chats/:id/block', async (req, reply) => {
+    if (!await member(req.params.id, req.userId) || await groupOf(req.params.id, req.userId)) return fail(reply, 404, 'غير متاح');
+    const other = (await pool.query('SELECT user_id FROM conversation_members WHERE conversation_id=$1 AND user_id<>$2',
+      [req.params.id, req.userId])).rows[0]?.user_id;
+    const blocked = req.body?.blocked === true;
+    await extraTables();
+    await pool.query(blocked ? 'INSERT INTO blocks VALUES ($1,$2) ON CONFLICT DO NOTHING' : 'DELETE FROM blocks WHERE blocker=$1 AND blocked=$2',
+      [req.userId, other]);
+    return { blocked };
+  });
+
+  app.post('/api/v2/messages/:mid/react', async (req, reply) => {
+    const emoji = String(req.body?.emoji ?? '');
+    const ok = await pool.query(`SELECT 1 FROM messages m JOIN conversation_members c ON c.conversation_id=m.conversation_id
+      AND c.user_id=$2 WHERE m.id=$1`, [req.params.mid, req.userId]);
+    if (!ok.rowCount || !emoji || emoji.length > 8) return fail(reply, 404, 'تعذر التفاعل');
+    await extraTables();
+    const same = await pool.query('DELETE FROM reactions WHERE message_id=$1 AND user_id=$2 AND emoji=$3', [req.params.mid, req.userId, emoji]);
+    if (!same.rowCount) await pool.query(`INSERT INTO reactions VALUES ($1,$2,$3)
+      ON CONFLICT (message_id,user_id) DO UPDATE SET emoji=EXCLUDED.emoji`, [req.params.mid, req.userId, emoji]);
+    return { ok: true };
+  });
+
+  app.get('/api/v2/chats/:id/info', async (req, reply) => {
+    const g = await groupOf(req.params.id, req.userId);
+    if (!g) return fail(reply, 404, 'المجموعة غير موجودة');
+    const r = await pool.query(`SELECT u.username, m.user_id=c.created_by AS admin FROM conversation_members m
+      JOIN conversations c ON c.id=m.conversation_id JOIN credentials u ON u.user_id=m.user_id WHERE c.id=$1 ORDER BY u.username`, [req.params.id]);
+    return { admin: g.admin, items: r.rows };
+  });
+
+  app.post('/api/v2/chats/:id/add', async (req, reply) => {
+    const g = await groupOf(req.params.id, req.userId), id = await userId(req.body?.username);
+    if (!g?.admin || !id) return fail(reply, 400, !id ? 'المستخدم غير موجود' : 'للمشرف فقط');
+    await pool.query('INSERT INTO conversation_members (conversation_id,user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [req.params.id, id]);
+    return { ok: true };
+  });
+
+  app.post('/api/v2/chats/:id/remove', async (req, reply) => {
+    const g = await groupOf(req.params.id, req.userId);
+    const id = req.body?.username ? await userId(req.body.username) : req.userId;
+    if (!g || !id || (id !== req.userId && !g.admin)) return fail(reply, 403, 'غير مسموح');
+    await pool.query('DELETE FROM conversation_members WHERE conversation_id=$1 AND user_id=$2', [req.params.id, id]);
+    await pool.query(`UPDATE conversations SET created_by=(SELECT user_id FROM conversation_members WHERE conversation_id=$1 LIMIT 1)
+      WHERE id=$1 AND created_by=$2 AND EXISTS (SELECT 1 FROM conversation_members WHERE conversation_id=$1)`, [req.params.id, id]);
+    return { ok: true };
+  });
+
   app.get('/api/v2/chats', async req => {
     await delivered(req.userId);
     const r = await pool.query(`SELECT c.id,
@@ -211,7 +281,9 @@ export function onlineRoutes(app, pool, secret) {
       [req.params.id, req.userId]);
     if (!mine.rowCount) return fail(reply, 404, 'المحادثة غير موجودة');
     await delivered(req.userId);
+    await extraTables();
     const r = await pool.query(`SELECT * FROM (SELECT m.id, m.body, m.sender_id=$2 AS mine, m.created_at, s.username AS sender,
+        (SELECT string_agg(emoji, '') FROM reactions x WHERE x.message_id=m.id) AS reactions,
         CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_members o WHERE o.conversation_id=m.conversation_id AND o.user_id<>$2
                AND (o.read_at IS NULL OR o.read_at<m.created_at)) THEN 2
              WHEN NOT EXISTS (SELECT 1 FROM conversation_members o WHERE o.conversation_id=m.conversation_id AND o.user_id<>$2
@@ -223,6 +295,8 @@ export function onlineRoutes(app, pool, secret) {
       FROM conversations c JOIN conversation_members m ON m.conversation_id=c.id AND m.user_id<>$2
       JOIN credentials u ON u.user_id=m.user_id WHERE c.id=$1 GROUP BY c.kind`, [req.params.id, req.userId])).rows[0];
     const who = [...typing.values()].filter(t => t.chat === req.params.id && t.user !== req.userId && Date.now() - t.at < 4000);
-    return { items: r.rows, ...info, typing: who.map(t => t.name).join('، ') };
+    const blocked = (await pool.query(`SELECT 1 FROM blocks b JOIN conversation_members o ON o.user_id=b.blocked
+      WHERE o.conversation_id=$1 AND b.blocker=$2`, [req.params.id, req.userId])).rowCount > 0;
+    return { items: r.rows, ...info, blocked, typing: who.map(t => t.name).join('، ') };
   });
 }
