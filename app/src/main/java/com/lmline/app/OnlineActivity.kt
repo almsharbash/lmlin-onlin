@@ -270,6 +270,7 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
                 FloatingActionButton({ page = "contacts" }, Modifier.align(Alignment.BottomEnd).padding(16.dp),
                     containerColor = Green, contentColor = Color.White) { Icon(Icons.AutoMirrored.Filled.Chat, "محادثة جديدة") }
             } else if (tab == 1) StatusTab(prefs)
+            else if (tab == 3) CallsTab(prefs)
             else Text("قريباً", Modifier.align(Alignment.Center), color = Color.Gray)
             if (error.isNotEmpty()) Text(error, Modifier.align(Alignment.BottomCenter).padding(8.dp), color = Color.Red)
         }
@@ -342,7 +343,12 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
     var reply by remember { mutableStateOf<String?>(null) }
     var search by remember { mutableStateOf<String?>(null) }
     var more by remember { mutableStateOf(false) }
-    val shown = search?.let { q -> messages.filter { it.getString("body").contains(q, true) } } ?: messages
+    var cleared by remember { mutableStateOf(prefs.getString("cleared_$id", "")!!) }
+    var gallery by remember { mutableStateOf(false) }
+    var clearing by remember { mutableStateOf(false) }
+    var muted by remember { mutableStateOf(prefs.getStringSet("muted", emptySet())!!.toSet()) }
+    val shown = (search?.let { q -> messages.filter { it.getString("body").contains(q, true) } } ?: messages)
+        .filter { it.getString("created_at") > cleared }
     var lastTyping by remember { mutableLongStateOf(0L) }
     var forward by remember { mutableStateOf<String?>(null) }
     var info by remember { mutableStateOf(false) }
@@ -440,6 +446,19 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
             sending = false
         }
     }
+    if (gallery) MediaDialog(shown, { gallery = false }) { Attachment(prefs, it) }
+    if (clearing) AlertDialog(
+        onDismissRequest = { clearing = false },
+        title = { Text("مسح الدردشة من هذا الهاتف؟") },
+        confirmButton = {
+            TextButton({
+                cleared = messages.lastOrNull()?.getString("created_at") ?: cleared
+                prefs.edit().putString("cleared_$id", cleared).apply()
+                clearing = false
+            }) { Text("مسح") }
+        },
+        dismissButton = { TextButton({ clearing = false }) { Text("إلغاء") } }
+    )
     if (info) GroupInfoDialog(prefs, id, { info = false }) { info = false; back() }
     forward?.let { mid ->
         ForwardDialog(cached(prefs, "chats"), { forward = null }) { target ->
@@ -481,6 +500,13 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
                             }
                         }
                     })
+                    DropdownMenuItem({ Text("الوسائط والروابط والملفات") }, { more = false; gallery = true })
+                    DropdownMenuItem({ Text(if (id in muted) "إلغاء كتم الإشعارات" else "كتم الإشعارات") }, {
+                        more = false
+                        muted = if (id in muted) muted - id else muted + id
+                        prefs.edit().putStringSet("muted", muted).apply()
+                    })
+                    DropdownMenuItem({ Text("مسح محتوى الدردشة") }, { more = false; clearing = true })
                     DropdownMenuItem({ Text(if (search == null) "بحث" else "إغلاق البحث") },
                         { more = false; search = if (search == null) "" else null })
                 }

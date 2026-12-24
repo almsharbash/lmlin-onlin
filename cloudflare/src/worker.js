@@ -10,6 +10,7 @@ const SCHEMA = [
   'blocks(blocker TEXT, blocked TEXT, PRIMARY KEY(blocker,blocked))',
   'typing(chat TEXT, user TEXT, at INTEGER, PRIMARY KEY(chat,user))',
   'statuses(id TEXT PRIMARY KEY, user TEXT, text TEXT, image TEXT, at INTEGER)',
+  'attempts(username TEXT PRIMARY KEY, n INTEGER, at INTEGER)',
   'peers(room TEXT, peer TEXT, PRIMARY KEY(room,peer))',
   'signals(id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT, peer TEXT, msg TEXT)'
 ].map(t => 'CREATE TABLE IF NOT EXISTS ' + t).concat(
@@ -77,12 +78,21 @@ async function handle(req, env) {
     need(/^[a-z0-9_]{3,30}$/.test(username) && password.length >= 8 && password.length <= 200,
       'اسم المستخدم 3-30 (a-z 0-9 _) وكلمة المرور 8 أحرف على الأقل', 400);
     let user = await one('SELECT id,salt,hash FROM users WHERE username=?', username);
+    if (path === '/auth/login') {
+      const tries = await one('SELECT n FROM attempts WHERE username=? AND at>?', username, Date.now() - 9e5);
+      need(!(tries?.n >= 10), 'محاولات كثيرة، انتظر 15 دقيقة', 429);
+      if (!user || await hashPassword(password, user.salt) !== user.hash) {
+        await run('INSERT INTO attempts VALUES (?1,1,?2) ON CONFLICT(username) DO UPDATE SET n=CASE WHEN at>?2-900000 THEN n+1 ELSE 1 END, at=?2', username, Date.now());
+        need(false, 'بيانات الدخول غير صحيحة', 401);
+      }
+      await run('DELETE FROM attempts WHERE username=?', username);
+    }
     if (path === '/auth/register') {
       need(!user, 'اسم المستخدم محجوز', 409);
       const salt = uuid();
       user = { id: uuid() };
       await run('INSERT INTO users (id,username,salt,hash,name) VALUES (?,?,?,?,?)', user.id, username, salt, await hashPassword(password, salt), username);
-    } else need(user && await hashPassword(password, user.salt) === user.hash, 'بيانات الدخول غير صحيحة', 401);
+    }
     return json({ id: user.id, token: await token(user.id, env.JWT_SECRET) });
   }
 
@@ -241,6 +251,13 @@ async function handle(req, env) {
 
   if ((m = path.match(/^\/api\/v2\/files\/([\w-]+)$/))) {
     return json(need(await one('SELECT f.data FROM files f JOIN members o ON o.chat=f.chat AND o.user=? WHERE f.id=?', uid, m[1]), 'الملف غير موجود'));
+  }
+  if (path === '/api/v2/calls') {
+    const rows = await all(`SELECT x.id,x.chat,x.body,x.at,x.sender=?1 AS mine,
+      coalesce(c.title,(SELECT u.username FROM members o JOIN users u ON u.id=o.user WHERE o.chat=c.id AND o.user<>?1 LIMIT 1),'') AS title
+      FROM members me JOIN messages x ON x.chat=me.chat JOIN chats c ON c.id=x.chat
+      WHERE me.user=?1 AND x.body LIKE '📞|%' ORDER BY x.at DESC LIMIT 50`, uid);
+    return json({ items: rows.map(r => ({ ...r, mine: !!r.mine, video: r.body.endsWith('|1'), created_at: iso(r.at) })) });
   }
   if (path === '/api/v2/users') {
     const rows = await all('SELECT username,name,about,avatar,id=? AS me FROM users ORDER BY name LIMIT 100', uid);
