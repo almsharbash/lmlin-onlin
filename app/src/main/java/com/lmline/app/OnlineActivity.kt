@@ -2,6 +2,8 @@ package com.lmline.app
 
 import android.content.SharedPreferences
 import android.Manifest
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -189,6 +191,7 @@ private fun Login(prefs: SharedPreferences, done: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit, logout: () -> Unit) {
     var list by remember { mutableStateOf(cached(prefs, "chats")) }
@@ -198,6 +201,9 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
     var grouping by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf<String?>(null) }
+    var pinned by remember { mutableStateOf(prefs.getStringSet("pinned", emptySet())!!.toSet()) }
+    var muted by remember { mutableStateOf(prefs.getStringSet("muted", emptySet())!!.toSet()) }
+    var selected by remember { mutableStateOf<String?>(null) }
     var tab by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -230,14 +236,14 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (tab == 0) {
                 LazyColumn(Modifier.fillMaxSize()) {
-                    items(list.filter { it.getString("title").contains(query.orEmpty(), true) }, key = { it.getString("id") }) { c ->
+                    items(list.filter { it.getString("title").contains(query.orEmpty(), true) }.sortedByDescending { it.getString("id") in pinned }, key = { it.getString("id") }) { c ->
                         val title = c.getString("title")
                         val unread = c.getInt("unread")
-                        Row(Modifier.fillMaxWidth().clickable { open(c.getString("id") to title) }.padding(16.dp, 10.dp),
+                        Row(Modifier.fillMaxWidth().combinedClickable(onClick = { open(c.getString("id") to title) }, onLongClick = { selected = c.getString("id") }).padding(16.dp, 10.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Avatar(title)
                             Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                                Text(title, fontSize = 17.sp)
+                                Text(title + (if (c.getString("id") in pinned) " 📌" else "") + (if (c.getString("id") in muted) " 🔇" else ""), fontSize = 17.sp)
                                 Text(preview(c.getString("preview")), color = Color.Gray, maxLines = 1)
                             }
                             Column(horizontalAlignment = Alignment.End) {
@@ -249,7 +255,8 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
                 }
                 FloatingActionButton({ page = "contacts" }, Modifier.align(Alignment.BottomEnd).padding(16.dp),
                     containerColor = Green, contentColor = Color.White) { Icon(Icons.AutoMirrored.Filled.Chat, "محادثة جديدة") }
-            } else Text("قريباً", Modifier.align(Alignment.Center), color = Color.Gray)
+            } else if (tab == 1) StatusTab(prefs)
+            else Text("قريباً", Modifier.align(Alignment.Center), color = Color.Gray)
             if (error.isNotEmpty()) Text(error, Modifier.align(Alignment.BottomCenter).padding(8.dp), color = Color.Red)
         }
         NavigationBar(containerColor = Color.White) {
@@ -258,6 +265,25 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
                 NavigationBarItem(tab == i, { tab = i }, { Icon(item.second, null) }, label = { Text(item.first) })
             }
         }
+    }
+    selected?.let { chat ->
+        fun toggle(key: String, set: Set<String>): Set<String> {
+            val next = if (chat in set) set - chat else set + chat
+            prefs.edit().putStringSet(key, next).apply()
+            selected = null
+            return next
+        }
+        AlertDialog(
+            onDismissRequest = { selected = null },
+            title = { Text("خيارات المحادثة") },
+            text = {
+                Column {
+                    TextButton({ pinned = toggle("pinned", pinned) }) { Text(if (chat in pinned) "إلغاء التثبيت" else "تثبيت") }
+                    TextButton({ muted = toggle("muted", muted) }) { Text(if (chat in muted) "إلغاء الكتم" else "كتم الإشعارات") }
+                }
+            },
+            confirmButton = { TextButton({ selected = null }) { Text("إغلاق") } }
+        )
     }
     if (grouping) GroupDialog({ grouping = false }) { title, members ->
         grouping = false
@@ -304,6 +330,7 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
     val shown = search?.let { q -> messages.filter { it.getString("body").contains(q, true) } } ?: messages
     var lastTyping by remember { mutableLongStateOf(0L) }
     var forward by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<String?>(null) }
     var emoji by remember { mutableStateOf(false) }
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var photo by remember { mutableStateOf<Uri?>(null) }
@@ -372,6 +399,17 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
         if (sending) return
         sending = true
         val typed = draft
+        val edit = editing
+        if (edit != null) {
+            scope.launch {
+                attempt({ error = it }) {
+                    call(prefs, "/api/v2/messages/$edit/edit", JSONObject().put("body", typed))
+                    editing = null; draft = ""
+                }
+                sending = false
+            }
+            return
+        }
         val quoted = reply
         val text = if (quoted != null) "↩$quoted$REPLY_MARK\n${typed.take(9800)}" else typed
         val messageId = clientId
@@ -420,6 +458,7 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
                     items(shown, key = { it.getString("id") }) { m ->
                         MessageBubble(m, group, clock(m.getString("created_at")),
                             onReply = { reply = it; clientId = UUID.randomUUID().toString() },
+                            onEdit = { editing = m.getString("id"); reply = null; draft = it },
                             onForward = { forward = m.getString("id") },
                             onDelete = {
                                 scope.launch {
@@ -429,6 +468,10 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
                     }
                 }
                 if (error.isNotEmpty()) Text(error, color = Color.Red)
+                if (editing != null) Row(Modifier.fillMaxWidth().background(Color.White).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("تعديل الرسالة", Modifier.weight(1f), color = Green)
+                    Tool(Icons.Default.Close, "إلغاء التعديل", Color.Gray) { editing = null; draft = "" }
+                }
                 reply?.let {
                     Row(Modifier.fillMaxWidth().background(Color.White).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("رد على: $it", Modifier.weight(1f), maxLines = 1, color = Green)

@@ -152,6 +152,46 @@ export function onlineRoutes(app, pool, secret) {
     return { ok: true };
   });
 
+  app.post('/api/v2/messages/:mid/edit', async (req, reply) => {
+    const text = String(req.body?.body ?? '').trim();
+    const old = (await pool.query('SELECT body FROM messages WHERE id=$1 AND sender_id=$2', [req.params.mid, req.userId])).rows[0];
+    if (!old || !text || text.length > 9800 || old.body.includes('📎|') || old.body.startsWith('🚫')) return fail(reply, 400, 'تعذر التعديل');
+    const prefix = old.body.match(/^↩[^\u2063]*\u2063\s*/)?.[0] ?? '';
+    await pool.query('UPDATE messages SET body=$2 WHERE id=$1', [req.params.mid, prefix + text + '\u2064']);
+    return { ok: true };
+  });
+
+  const statusTable = () => pool.query(`CREATE TABLE IF NOT EXISTS statuses (id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE, text TEXT NOT NULL, image TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+  const visible = `s.created_at > now() - interval '24 hours' AND (s.user_id=$1 OR EXISTS (SELECT 1 FROM conversation_members a
+    JOIN conversation_members b ON b.conversation_id=a.conversation_id WHERE a.user_id=$1 AND b.user_id=s.user_id))`;
+
+  app.post('/api/v2/status', { bodyLimit: 3 * 1024 * 1024 }, async (req, reply) => {
+    const text = String(req.body?.text ?? '').trim(), image = req.body?.image ?? null;
+    if ((!text && !image) || text.length > 500 || (image !== null && typeof image !== 'string')) return fail(reply, 400, 'حالة غير صالحة');
+    await statusTable();
+    await pool.query('INSERT INTO statuses (id,user_id,text,image) VALUES ($1,$2,$3,$4)', [randomUUID(), req.userId, text, image]);
+    return { ok: true };
+  });
+
+  app.get('/api/v2/status', async req => {
+    await statusTable();
+    const r = await pool.query(`SELECT s.id, c.username, s.created_at, s.user_id=$1 AS mine FROM statuses s
+      JOIN credentials c ON c.user_id=s.user_id WHERE ${visible} ORDER BY s.created_at DESC LIMIT 100`, [req.userId]);
+    return { items: r.rows };
+  });
+
+  app.get('/api/v2/status/:sid', async (req, reply) => {
+    const r = await pool.query(`SELECT s.text, s.image FROM statuses s WHERE ${visible} AND s.id=$2`, [req.userId, req.params.sid]);
+    return r.rows[0] ?? fail(reply, 404, 'انتهت الحالة');
+  });
+
+  app.post('/api/v2/status/:sid/delete', async req => {
+    await pool.query('DELETE FROM statuses WHERE id=$1 AND user_id=$2', [req.params.sid, req.userId]);
+    return { ok: true };
+  });
+
   app.get('/api/v2/chats', async req => {
     await delivered(req.userId);
     const r = await pool.query(`SELECT c.id,

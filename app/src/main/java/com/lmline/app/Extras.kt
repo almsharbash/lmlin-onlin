@@ -25,13 +25,15 @@ const val REPLY_MARK = '\u2063'
 @Composable
 fun MessageBubble(
     m: JSONObject, group: Boolean, time: String,
-    onReply: (String) -> Unit, onForward: () -> Unit, onDelete: () -> Unit, attachment: @Composable (String) -> Unit
+    onReply: (String) -> Unit, onEdit: (String) -> Unit, onForward: () -> Unit, onDelete: () -> Unit, attachment: @Composable (String) -> Unit
 ) {
     val mine = m.getBoolean("mine")
     val raw = m.getString("body")
     val isReply = raw.startsWith("↩") && raw.contains(REPLY_MARK)
     val quote = if (isReply) raw.substring(1).substringBefore(REPLY_MARK) else null
-    val body = if (isReply) raw.substringAfter(REPLY_MARK).trimStart() else raw
+    val content = if (isReply) raw.substringAfter(REPLY_MARK).trimStart() else raw
+    val edited = content.endsWith('\u2064')
+    val body = content.trimEnd('\u2064')
     var menu by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
@@ -46,7 +48,7 @@ fun MessageBubble(
                     color = Color.DarkGray, fontSize = 13.sp, maxLines = 2)
                 if (body.startsWith("📎|")) attachment(body) else Text(body, fontSize = 16.sp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(time, color = Color.Gray, fontSize = 11.sp)
+                    Text(if (edited) "معدّلة · $time" else time, color = Color.Gray, fontSize = 11.sp)
                     if (mine) Icon(if (m.getInt("status") == 0) Icons.Filled.Done else Icons.Filled.DoneAll, null,
                         Modifier.padding(start = 3.dp).size(16.dp),
                         tint = if (m.getInt("status") == 2) Color(0xFF34B7F1) else Color.Gray)
@@ -56,6 +58,8 @@ fun MessageBubble(
                 val plain = if (body.startsWith("📎|")) "📎 مرفق" else body
                 DropdownMenuItem({ Text("رد") }, { menu = false; onReply(plain.replace('\n', ' ').take(100)) })
                 DropdownMenuItem({ Text("نسخ") }, { menu = false; clipboard.setText(AnnotatedString(plain)) })
+                if (mine && !body.startsWith("📎|") && !body.startsWith("🚫"))
+                    DropdownMenuItem({ Text("تعديل") }, { menu = false; onEdit(body) })
                 DropdownMenuItem({ Text("تحويل") }, { menu = false; onForward() })
                 if (mine) DropdownMenuItem({ Text("حذف للجميع") }, { menu = false; confirm = true })
             }

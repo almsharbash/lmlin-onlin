@@ -42,7 +42,7 @@ class NotifyService : Service() {
                     val old = seen
                     if (old != null && !appVisible) items.forEach {
                         val id = it.getString("id")
-                        if (it.getInt("unread") > (old[id] ?: 0))
+                        if (it.getInt("unread") > (old[id] ?: 0) && id !in prefs.getStringSet("muted", emptySet())!!)
                             manager.notify(id.hashCode(), note("messages", it.getString("title"), preview(it.getString("preview"))))
                     }
                     seen = items.associate { it.getString("id") to it.getInt("unread") }
