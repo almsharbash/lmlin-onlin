@@ -91,6 +91,9 @@ suspend fun attempt(onError: (String) -> Unit, block: suspend () -> Unit) {
 }
 
 class OnlineActivity : ComponentActivity() {
+    override fun onStart() { super.onStart(); appVisible = true }
+    override fun onStop() { appVisible = false; super.onStop() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("session", MODE_PRIVATE)
@@ -102,6 +105,15 @@ class OnlineActivity : ComponentActivity() {
                         var logged by remember { mutableStateOf(prefs.contains("token")) }
                         var chat by remember { mutableStateOf<Pair<String, String>?>(null) }
                         val open = chat
+                        val ask = androidx.activity.compose.rememberLauncherForActivityResult(
+                            androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {}
+                        LaunchedEffect(logged) {
+                            val service = android.content.Intent(this@OnlineActivity, NotifyService::class.java)
+                            if (logged) {
+                                if (android.os.Build.VERSION.SDK_INT >= 33) ask.launch("android.permission.POST_NOTIFICATIONS")
+                                runCatching { androidx.core.content.ContextCompat.startForegroundService(this@OnlineActivity, service) }
+                            } else stopService(service)
+                        }
                         when {
                             !logged -> Login(prefs) { logged = true }
                             open == null -> Chats(prefs, { chat = it }) {
@@ -290,6 +302,8 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
     var search by remember { mutableStateOf<String?>(null) }
     var more by remember { mutableStateOf(false) }
     val shown = search?.let { q -> messages.filter { it.getString("body").contains(q, true) } } ?: messages
+    var lastTyping by remember { mutableLongStateOf(0L) }
+    var forward by remember { mutableStateOf<String?>(null) }
     var emoji by remember { mutableStateOf(false) }
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var photo by remember { mutableStateOf<Uri?>(null) }
@@ -347,7 +361,8 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
             messages = r.items()
             saveCache(prefs, "msg_$id", r)
             group = r.optBoolean("group")
-            subtitle = if (group) r.optString("members") else if (r.optBoolean("online")) "متصل الآن"
+            val typing = r.optString("typing")
+            subtitle = if (typing.isNotEmpty()) "$typing يكتب الآن…" else if (group) r.optString("members") else if (r.optBoolean("online")) "متصل الآن"
                 else clock(r.optString("lastSeen")).let { if (it.isEmpty()) "" else "آخر ظهور $it" } }; delay(2000) }
     }
     LaunchedEffect(messages.size) { if (messages.isNotEmpty()) state.scrollToItem(messages.lastIndex) }
@@ -366,6 +381,14 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
                 if (draft == typed) { draft = ""; reply = null; clientId = UUID.randomUUID().toString() }
             }
             sending = false
+        }
+    }
+    forward?.let { mid ->
+        ForwardDialog(cached(prefs, "chats"), { forward = null }) { target ->
+            forward = null
+            scope.launch {
+                attempt({ error = it }) { call(prefs, "/api/v2/messages/$mid/forward", JSONObject().put("chatId", target)) }
+            }
         }
     }
     Column(Modifier.fillMaxSize()) {
@@ -397,6 +420,7 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
                     items(shown, key = { it.getString("id") }) { m ->
                         MessageBubble(m, group, clock(m.getString("created_at")),
                             onReply = { reply = it; clientId = UUID.randomUUID().toString() },
+                            onForward = { forward = m.getString("id") },
                             onDelete = {
                                 scope.launch {
                                     attempt({ error = it }) { call(prefs, "/api/v2/messages/${m.getString("id")}/delete", JSONObject()) }
@@ -422,7 +446,14 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
                     }
                 }
                 Row(Modifier.padding(6.dp), verticalAlignment = Alignment.Bottom) {
-                    TextField(draft, { draft = it.take(10000); clientId = UUID.randomUUID().toString() },
+                    TextField(draft, {
+                        draft = it.take(10000); clientId = UUID.randomUUID().toString()
+                        val now = System.currentTimeMillis()
+                        if (it.isNotEmpty() && now - lastTyping > 2500) {
+                            lastTyping = now
+                            scope.launch { attempt({}) { call(prefs, "/api/v2/chats/$id/typing", JSONObject()) } }
+                        }
+                    },
                         Modifier.weight(1f), placeholder = { Text("مراسلة") }, maxLines = 5, shape = RoundedCornerShape(26.dp),
                         leadingIcon = { Tool(Icons.Default.EmojiEmotions, "إيموجي", Color.Gray) { emoji = !emoji } },
                         trailingIcon = {
@@ -448,7 +479,7 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
     }
 }
 
-private fun preview(body: String): String {
+fun preview(body: String): String {
     if (body.startsWith("↩") && body.contains(REPLY_MARK)) return preview(body.substringAfter(REPLY_MARK).trimStart())
     val p = body.split("|", limit = 4)
     if (p.size < 4 || p[0] != "📎") return body
@@ -532,7 +563,9 @@ private fun Attachment(prefs: SharedPreferences, body: String) {
     if (mime.startsWith("image/")) {
         LaunchedEffect(fileId) { attempt({ error = it }) { fetch() } }
         val image = remember(file) { file?.let { BitmapFactory.decodeFile(it.absolutePath)?.asImageBitmap() } }
-        if (image != null) Image(image, name, Modifier.widthIn(max = 260.dp).heightIn(max = 320.dp).clickable { open() })
+        var full by remember { mutableStateOf(false) }
+        if (full && image != null) ImageViewer(image, { full = false }) { open() }
+        if (image != null) Image(image, name, Modifier.widthIn(max = 260.dp).heightIn(max = 320.dp).clickable { full = true })
         else Text("📷 جارٍ التحميل…")
     } else TextButton({ open() }) {
         Text(if (name == "voice.m4a") (if (player == null) "▶  رسالة صوتية" else "⏹  إيقاف") else "📄 $name")

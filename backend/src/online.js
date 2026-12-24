@@ -126,6 +126,32 @@ export function onlineRoutes(app, pool, secret) {
     return { ok: true };
   });
 
+  const typing = new Map();
+  app.post('/api/v2/chats/:id/typing', async req => {
+    const u = (await pool.query(`SELECT c.username FROM conversation_members m JOIN credentials c ON c.user_id=m.user_id
+      WHERE m.conversation_id=$1 AND m.user_id=$2`, [req.params.id, req.userId])).rows[0];
+    if (u) typing.set(`${req.params.id}/${u.username}`, { chat: req.params.id, user: req.userId, name: u.username, at: Date.now() });
+    return { ok: true };
+  });
+
+  app.post('/api/v2/messages/:mid/forward', async (req, reply) => {
+    const target = String(req.body?.chatId ?? '');
+    const old = (await pool.query(`SELECT m.body FROM messages m JOIN conversation_members s
+      ON s.conversation_id=m.conversation_id AND s.user_id=$2 WHERE m.id=$1`, [req.params.mid, req.userId])).rows[0];
+    if (!old || !await member(target, req.userId)) return fail(reply, 404, 'تعذر التحويل');
+    let body = old.body.replace(/^↩[^\u2063]*\u2063\s*/, '');
+    if (body.startsWith('📎|')) {
+      const parts = body.split('|');
+      const fileId = randomUUID();
+      await pool.query('INSERT INTO files (id,conversation_id,data) SELECT $1,$2,data FROM files WHERE id::text=$3', [fileId, target, parts[1]]);
+      parts[1] = fileId;
+      body = parts.join('|');
+    }
+    await pool.query('INSERT INTO messages (id,conversation_id,sender_id,client_message_id,body) VALUES ($1,$2,$3,$4,$5)',
+      [randomUUID(), target, req.userId, randomUUID(), body]);
+    return { ok: true };
+  });
+
   app.get('/api/v2/chats', async req => {
     await delivered(req.userId);
     const r = await pool.query(`SELECT c.id,
@@ -156,6 +182,7 @@ export function onlineRoutes(app, pool, secret) {
         max(m.delivered_at) AS "lastSeen", coalesce(max(m.delivered_at) > now() - interval '10 seconds', false) AS online
       FROM conversations c JOIN conversation_members m ON m.conversation_id=c.id AND m.user_id<>$2
       JOIN credentials u ON u.user_id=m.user_id WHERE c.id=$1 GROUP BY c.kind`, [req.params.id, req.userId])).rows[0];
-    return { items: r.rows, ...info };
+    const who = [...typing.values()].filter(t => t.chat === req.params.id && t.user !== req.userId && Date.now() - t.at < 4000);
+    return { items: r.rows, ...info, typing: who.map(t => t.name).join('، ') };
   });
 }

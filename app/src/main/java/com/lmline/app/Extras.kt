@@ -25,7 +25,7 @@ const val REPLY_MARK = '\u2063'
 @Composable
 fun MessageBubble(
     m: JSONObject, group: Boolean, time: String,
-    onReply: (String) -> Unit, onDelete: () -> Unit, attachment: @Composable (String) -> Unit
+    onReply: (String) -> Unit, onForward: () -> Unit, onDelete: () -> Unit, attachment: @Composable (String) -> Unit
 ) {
     val mine = m.getBoolean("mine")
     val raw = m.getString("body")
@@ -56,6 +56,7 @@ fun MessageBubble(
                 val plain = if (body.startsWith("📎|")) "📎 مرفق" else body
                 DropdownMenuItem({ Text("رد") }, { menu = false; onReply(plain.replace('\n', ' ').take(100)) })
                 DropdownMenuItem({ Text("نسخ") }, { menu = false; clipboard.setText(AnnotatedString(plain)) })
+                DropdownMenuItem({ Text("تحويل") }, { menu = false; onForward() })
                 if (mine) DropdownMenuItem({ Text("حذف للجميع") }, { menu = false; confirm = true })
             }
         }

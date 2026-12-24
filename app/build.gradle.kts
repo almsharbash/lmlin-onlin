@@ -5,6 +5,10 @@ plugins {
     id("org.jetbrains.kotlin.kapt")
 }
 android {
+    signingConfigs.getByName("debug") {
+        val key = file("debug.keystore")
+        if (key.exists()) storeFile = key
+    }
     namespace = "com.lmline.app"
     compileSdk = 35
     defaultConfig {
