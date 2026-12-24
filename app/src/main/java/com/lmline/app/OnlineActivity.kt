@@ -214,6 +214,8 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
     var page by remember { mutableStateOf<String?>(null) }
     var pinned by remember { mutableStateOf(prefs.getStringSet("pinned", emptySet())!!.toSet()) }
     var muted by remember { mutableStateOf(prefs.getStringSet("muted", emptySet())!!.toSet()) }
+    var archived by remember { mutableStateOf(prefs.getStringSet("archived", emptySet())!!.toSet()) }
+    var showArchived by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<String?>(null) }
     var tab by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf("") }
@@ -236,6 +238,7 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem({ Text("محادثة جديدة") }, { menu = false; adding = true })
                         DropdownMenuItem({ Text("مجموعة جديدة") }, { menu = false; grouping = true })
+                        DropdownMenuItem({ Text(if (showArchived) "العودة للدردشات" else "المؤرشفة") }, { menu = false; tab = 0; showArchived = !showArchived })
                         DropdownMenuItem({ Text("الإعدادات") }, { menu = false; page = "settings" })
                     }
                 }
@@ -247,7 +250,7 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (tab == 0) {
                 LazyColumn(Modifier.fillMaxSize()) {
-                    items(list.filter { it.getString("title").contains(query.orEmpty(), true) }.sortedByDescending { it.getString("id") in pinned }, key = { it.getString("id") }) { c ->
+                    items(list.filter { it.getString("title").contains(query.orEmpty(), true) }.filter { (it.getString("id") in archived) == showArchived }.sortedByDescending { it.getString("id") in pinned }, key = { it.getString("id") }) { c ->
                         val title = c.getString("title")
                         val unread = c.getInt("unread")
                         Row(Modifier.fillMaxWidth().combinedClickable(onClick = { open(c.getString("id") to title) }, onLongClick = { selected = c.getString("id") }).padding(16.dp, 10.dp),
@@ -293,7 +296,8 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
                     TextButton({ muted = toggle("muted", muted) }) { Text(if (chat in muted) "إلغاء الكتم" else "كتم الإشعارات") }
                 }
             },
-            confirmButton = { TextButton({ selected = null }) { Text("إغلاق") } }
+            confirmButton = { TextButton({ selected = null }) { Text("إغلاق") } },
+            dismissButton = { TextButton({ archived = toggle("archived", archived) }) { Text(if (chat in archived) "إلغاء الأرشفة" else "أرشفة") } }
         )
     }
     if (grouping) GroupDialog({ grouping = false }) { title, members ->
@@ -343,6 +347,7 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
     var forward by remember { mutableStateOf<String?>(null) }
     var info by remember { mutableStateOf(false) }
     var blocked by remember { mutableStateOf(false) }
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     var editing by remember { mutableStateOf<String?>(null) }
     var emoji by remember { mutableStateOf(false) }
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
@@ -444,6 +449,12 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
             }
         }
     }
+    fun startCall(video: Boolean) = scope.launch {
+        attempt({ error = it }) {
+            val room = call(prefs, "/api/v2/chats/$id/call", JSONObject().put("video", video)).getString("room")
+            uriHandler.openUri(prefs.getString("url", "")!!.trim().trimEnd('/') + "/call/$room?video=${if (video) 1 else 0}")
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         Bar {
             Tool(Icons.AutoMirrored.Filled.ArrowBack, "رجوع", onClick = back)
@@ -456,8 +467,8 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
                     if (subtitle.isNotEmpty()) Text(subtitle, color = Color.White, fontSize = 12.sp, maxLines = 1)
                 }
             }
-            Tool(Icons.Default.Videocam, "مكالمة فيديو", onClick = later)
-            Tool(Icons.Default.Call, "مكالمة صوتية", onClick = later)
+            Tool(Icons.Default.Videocam, "مكالمة فيديو") { startCall(true) }
+            Tool(Icons.Default.Call, "مكالمة صوتية") { startCall(false) }
             Box {
                 Tool(Icons.Default.MoreVert, "المزيد") { more = true }
                 DropdownMenu(more, { more = false }) {
@@ -553,6 +564,7 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
 
 fun preview(body: String): String {
     if (body.startsWith("↩") && body.contains(REPLY_MARK)) return preview(body.substringAfter(REPLY_MARK).trimStart())
+    if (body.startsWith("📞|")) return "📞 مكالمة"
     val p = body.split("|", limit = 4)
     if (p.size < 4 || p[0] != "📎") return body
     return when { p[2].startsWith("image/") -> "📷 صورة"; p[3] == "voice.m4a" -> "🎤 رسالة صوتية"; else -> "📄 ${p[3]}" }
@@ -597,6 +609,15 @@ fun readAttachment(context: Context, uri: Uri): Triple<String, String, ByteArray
 
 @Composable
 private fun Attachment(prefs: SharedPreferences, body: String) {
+    if (body.startsWith("📞|")) {
+        val call = body.split("|")
+        val handler = androidx.compose.ui.platform.LocalUriHandler.current
+        val video = call.getOrNull(2) == "1"
+        TextButton({ handler.openUri(prefs.getString("url", "")!!.trim().trimEnd('/') + "/call/${call[1]}?video=${if (video) 1 else 0}") }) {
+            Text(if (video) "📹 مكالمة فيديو، انضم" else "📞 مكالمة صوتية، انضم")
+        }
+        return
+    }
     val parts = body.split("|", limit = 4)
     if (parts.size < 4) { Text(body); return }
     val (_, fileId, mime, name) = parts

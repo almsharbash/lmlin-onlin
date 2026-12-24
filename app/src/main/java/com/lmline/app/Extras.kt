@@ -46,7 +46,7 @@ fun MessageBubble(
                 if (group && !mine) Text(m.optString("sender"), color = Color(0xFF1565C0), fontSize = 13.sp)
                 if (quote != null) Text(quote, Modifier.background(Color(0x141565C0), RoundedCornerShape(6.dp)).padding(8.dp),
                     color = Color.DarkGray, fontSize = 13.sp, maxLines = 2)
-                if (body.startsWith("📎|")) attachment(body) else Text(body, fontSize = 16.sp)
+                if (body.startsWith("📎|") || body.startsWith("📞|")) attachment(body) else Text(body, fontSize = 16.sp)
                 if (!m.isNull("reactions")) Text(m.optString("reactions"), Modifier.background(Color.White, RoundedCornerShape(10.dp)).padding(horizontal = 6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (edited) "معدّلة · $time" else time, color = Color.Gray, fontSize = 11.sp)
@@ -59,10 +59,16 @@ fun MessageBubble(
                 Row { listOf("👍", "❤️", "😂", "😮", "😢", "🙏").forEach { e ->
                     TextButton({ menu = false; onReact(e) }, Modifier.width(44.dp), contentPadding = PaddingValues(0.dp)) { Text(e, fontSize = 22.sp) }
                 } }
-                val plain = if (body.startsWith("📎|")) "📎 مرفق" else body
+                val plain = if (body.startsWith("📎|")) "📎 مرفق" else if (body.startsWith("📞|")) "📞 مكالمة" else body
+                val handler = androidx.compose.ui.platform.LocalUriHandler.current
+                DropdownMenuItem({ Text("ترجمة") }, {
+                    menu = false
+                    val target = if (plain.any { it in '\u0600'..'\u06FF' }) "en" else "ar"
+                    handler.openUri("https://translate.google.com/?sl=auto&tl=$target&op=translate&text=" + android.net.Uri.encode(plain))
+                })
                 DropdownMenuItem({ Text("رد") }, { menu = false; onReply(plain.replace('\n', ' ').take(100)) })
                 DropdownMenuItem({ Text("نسخ") }, { menu = false; clipboard.setText(AnnotatedString(plain)) })
-                if (mine && !body.startsWith("📎|") && !body.startsWith("🚫"))
+                if (mine && !body.startsWith("📎|") && !body.startsWith("📞|") && !body.startsWith("🚫"))
                     DropdownMenuItem({ Text("تعديل") }, { menu = false; onEdit(body) })
                 DropdownMenuItem({ Text("تحويل") }, { menu = false; onForward() })
                 if (mine) DropdownMenuItem({ Text("حذف للجميع") }, { menu = false; confirm = true })

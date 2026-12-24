@@ -203,7 +203,7 @@ export function onlineRoutes(app, pool, secret) {
 
   app.addHook('preHandler', async (req, reply) => {
     if (req.method !== 'POST' || !req.userId) return;
-    const chat = req.url.match(/\/(?:conversations|chats)\/([^/]+)\/(?:messages|files)/)?.[1] ??
+    const chat = req.url.match(/\/(?:conversations|chats)\/([^/]+)\/(?:messages|files|call)(?![a-z])/)?.[1] ??
       (req.url.endsWith('/forward') ? req.body?.chatId : null);
     if (!chat) return;
     await extraTables();
@@ -259,6 +259,18 @@ export function onlineRoutes(app, pool, secret) {
     await pool.query('DELETE FROM conversation_members WHERE conversation_id=$1 AND user_id=$2', [req.params.id, id]);
     await pool.query(`UPDATE conversations SET created_by=(SELECT user_id FROM conversation_members WHERE conversation_id=$1 LIMIT 1)
       WHERE id=$1 AND created_by=$2 AND EXISTS (SELECT 1 FROM conversation_members WHERE conversation_id=$1)`, [req.params.id, id]);
+    return { ok: true };
+  });
+
+  app.post('/api/v2/password', async (req, reply) => {
+    const next = String(req.body?.next ?? '');
+    const u = (await pool.query('SELECT salt, hash FROM credentials WHERE user_id=$1', [req.userId])).rows[0];
+    if (!u || next.length < 8 || next.length > 200 ||
+        !timingSafeEqual(Buffer.from(hash(String(req.body?.old ?? ''), u.salt)), Buffer.from(u.hash))) {
+      return fail(reply, 400, 'كلمة المرور الحالية خاطئة أو الجديدة أقل من 8 أحرف');
+    }
+    const salt = randomBytes(16).toString('hex');
+    await pool.query('UPDATE credentials SET salt=$2, hash=$3 WHERE user_id=$1', [req.userId, salt, hash(next, salt)]);
     return { ok: true };
   });
 

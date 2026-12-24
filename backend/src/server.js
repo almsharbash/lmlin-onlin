@@ -1,3 +1,4 @@
+import { callRoutes } from './calls.js';
 import { onlineRoutes } from './online.js';
 import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
@@ -17,7 +18,7 @@ export async function buildServer({ pool, secret, logger = false } = {}) {
   app.decorateRequest('userId', null);
 
   app.addHook('preHandler', async (request, reply) => {
-    if (request.url === '/health' || request.url === '/ready' || request.url.startsWith('/auth/')) return;
+    if (request.url === '/health' || request.url === '/ready' || request.url.startsWith('/auth/') || request.url.startsWith('/call/')) return;
     const value = request.headers.authorization;
     if (!value?.startsWith('Bearer ')) return reply.code(401).send({ error: { code: 'UNAUTHORIZED', message: 'Bearer token required' } });
     try {
@@ -243,6 +244,7 @@ export async function buildServer({ pool, secret, logger = false } = {}) {
   });
 
   onlineRoutes(app, pool, secret);
+  callRoutes(app, pool);
 
   app.addHook('onClose', async () => { if (pool.end) await pool.end(); });
   return app;

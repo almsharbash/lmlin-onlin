@@ -154,6 +154,19 @@ fun SettingsPage(prefs: SharedPreferences, back: () -> Unit, logout: () -> Unit)
             if (status.isNotEmpty()) Text(status, color = Green)
             HorizontalDivider()
             PinSetting(prefs)
+            var old by remember { mutableStateOf("") }
+            var next by remember { mutableStateOf("") }
+            val hidden = androidx.compose.ui.text.input.PasswordVisualTransformation()
+            OutlinedTextField(old, { old = it }, Modifier.fillMaxWidth(), label = { Text("كلمة المرور الحالية") }, visualTransformation = hidden, singleLine = true)
+            OutlinedTextField(next, { next = it }, Modifier.fillMaxWidth(), label = { Text("كلمة المرور الجديدة") }, visualTransformation = hidden, singleLine = true)
+            TextButton({
+                scope.launch {
+                    attempt({ status = it.ifEmpty { "تم تغيير كلمة المرور" } }) {
+                        call(prefs, "/api/v2/password", JSONObject().put("old", old).put("next", next))
+                        old = ""; next = ""
+                    }
+                }
+            }, enabled = old.isNotEmpty() && next.length >= 8) { Text("تغيير كلمة المرور") }
             TextButton({
                 context.cacheDir.listFiles()?.forEach { it.delete() }
                 clearCache(prefs)
