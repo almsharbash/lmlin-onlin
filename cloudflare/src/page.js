@@ -65,7 +65,7 @@ function finish(text){
   if(pc){pc.close();pc=null}
   if(mic)mic.stop();if(cam)cam.stop();cam=null;preview();
   $('them').srcObject=null;$('them').classList.add('off');$('face').classList.remove('off');
-  say(text);$('endText').textContent='إغلاق'
+  say(text);$('endText').textContent='العودة'
 }
 async function start(){
   ended=false;seconds=0;$('endText').textContent='إنهاء';say('جارٍ الاتصال…');
@@ -87,7 +87,8 @@ async function start(){
 $('mic').onclick=()=>{muted=!muted;if(mic)mic.enabled=!muted;$('mic').classList.toggle('on',muted)};
 $('cam').onclick=()=>{if(!ended)setCamera(!cam)};
 $('flip').onclick=()=>{if(!ended&&cam){facing=facing==='user'?'environment':'user';setCamera(true)}else say('شغّل الفيديو أولاً')};
-$('end').onclick=()=>{if(ended){window.close();history.back();return}if(pc)send({bye:true});finish('انتهت المكالمة، يمكنك العودة للتطبيق')};
+const back=()=>{location.href='intent://open#Intent;scheme=lmline;package=com.lmline.app;end'};
+$('end').onclick=()=>{if(!ended){if(pc)send({bye:true});finish('انتهت المكالمة')}back()};
 document.body.addEventListener('click',()=>{if($('them').srcObject)$('them').play().catch(()=>{})});
 addEventListener('pagehide',()=>{if(pc)navigator.sendBeacon(base+'/signal',new Blob([JSON.stringify({from:me,msg:{bye:true}})],{type:'application/json'}))});
 start();
