@@ -25,7 +25,7 @@ const val REPLY_MARK = '\u2063'
 @Composable
 fun MessageBubble(
     m: JSONObject, group: Boolean, time: String,
-    onReply: (String) -> Unit, onEdit: (String) -> Unit, onForward: () -> Unit, onReact: (String) -> Unit, onDelete: () -> Unit, attachment: @Composable (String) -> Unit
+    starred: Boolean, extra: List<Pair<String, () -> Unit>>, onReply: (String) -> Unit, onEdit: (String) -> Unit, onForward: () -> Unit, onReact: (String) -> Unit, onDelete: () -> Unit, attachment: @Composable (String) -> Unit
 ) {
     val mine = m.getBoolean("mine")
     val raw = m.getString("body")
@@ -49,7 +49,7 @@ fun MessageBubble(
                 if (body.startsWith("📎|") || body.startsWith("📞|")) attachment(body) else Text(body, fontSize = 16.sp)
                 if (!m.isNull("reactions")) Text(m.optString("reactions"), Modifier.background(MaterialTheme.colorScheme.surface, RoundedCornerShape(10.dp)).padding(horizontal = 6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (edited) "معدّلة · $time" else time, color = Color.Gray, fontSize = 11.sp)
+                    Text((if (starred) "★ " else "") + (if (edited) "معدّلة · $time" else time), color = Color.Gray, fontSize = 11.sp)
                     if (mine) Icon(if (m.getInt("status") == 0) Icons.Filled.Done else Icons.Filled.DoneAll, null,
                         Modifier.padding(start = 3.dp).size(16.dp),
                         tint = if (m.getInt("status") == 2) Color(0xFF34B7F1) else Color.Gray)
@@ -70,6 +70,7 @@ fun MessageBubble(
                 DropdownMenuItem({ Text("نسخ") }, { menu = false; clipboard.setText(AnnotatedString(plain)) })
                 if (mine && !body.startsWith("📎|") && !body.startsWith("📞|") && !body.startsWith("🚫"))
                     DropdownMenuItem({ Text("تعديل") }, { menu = false; onEdit(body) })
+                extra.forEach { (label, run) -> DropdownMenuItem({ Text(label) }, { menu = false; run() }) }
                 DropdownMenuItem({ Text("تحويل") }, { menu = false; onForward() })
                 if (mine) DropdownMenuItem({ Text("حذف للجميع") }, { menu = false; confirm = true })
             }

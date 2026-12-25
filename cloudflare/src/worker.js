@@ -10,6 +10,7 @@ const SCHEMA = [
   'blocks(blocker TEXT, blocked TEXT, PRIMARY KEY(blocker,blocked))',
   'typing(chat TEXT, user TEXT, at INTEGER, PRIMARY KEY(chat,user))',
   'statuses(id TEXT PRIMARY KEY, user TEXT, text TEXT, image TEXT, at INTEGER)',
+  'pins(chat TEXT PRIMARY KEY, mid TEXT)',
   'timers(chat TEXT PRIMARY KEY, seconds INTEGER, since INTEGER)',
   'attempts(username TEXT PRIMARY KEY, n INTEGER, at INTEGER)',
   'peers(room TEXT, peer TEXT, PRIMARY KEY(room,peer))',
@@ -181,6 +182,7 @@ async function handle(req, env) {
       const isGroup = !!await group(chat);
       return json({
         items: rows.map(r => ({ ...r, mine: !!r.mine, created_at: iso(r.at), status: r.at <= read ? 2 : r.at <= seen ? 1 : 0 })),
+        pinned: await one('SELECT x.id,x.body FROM pins p JOIN messages x ON x.id=p.mid AND x.chat=p.chat WHERE p.chat=?', chat),
         timer: timer?.seconds ?? 0, group: isGroup, members: others.map(o => o.username).join('، '),
         online: !isGroup && others[0]?.seen > now - 15000, lastSeen: iso(others[0]?.seen),
         blocked: !!await one('SELECT 1 FROM blocks b JOIN members o ON o.user=b.blocked WHERE o.chat=? AND b.blocker=?', chat, uid),
@@ -238,6 +240,13 @@ async function handle(req, env) {
       need(emoji);
       if (!await run('DELETE FROM reactions WHERE mid=? AND user=? AND emoji=?', id, uid, emoji))
         await run('INSERT OR REPLACE INTO reactions VALUES (?,?,?)', id, uid, emoji);
+    } else if (action === 'pin') {
+      if (!await run('DELETE FROM pins WHERE chat=? AND mid=?', msg.chat, id))
+        await run('INSERT OR REPLACE INTO pins VALUES (?,?)', msg.chat, id);
+    } else if (action === 'info') {
+      need(msg.sender === uid, 'ليست رسالتك', 403);
+      const others = await all('SELECT u.username,u.seen,o.read_at FROM members o JOIN users u ON u.id=o.user WHERE o.chat=? AND o.user<>?', msg.chat, uid);
+      return json({ items: others.map(o => ({ username: o.username, status: o.read_at >= msg.at ? 2 : o.seen >= msg.at ? 1 : 0 })) });
     } else if (action === 'forward') {
       const target = str(body.chatId);
       await member(target);

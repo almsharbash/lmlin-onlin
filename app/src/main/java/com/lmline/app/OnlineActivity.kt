@@ -216,6 +216,7 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
     var name by remember { mutableStateOf("") }
     var adding by remember { mutableStateOf(false) }
     var grouping by remember { mutableStateOf(false) }
+    var showStars by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -246,6 +247,7 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
                         DropdownMenuItem({ Text("محادثة جديدة") }, { menu = false; adding = true })
                         DropdownMenuItem({ Text("مجموعة جديدة") }, { menu = false; grouping = true })
                         DropdownMenuItem({ Text(if (showArchived) "العودة للدردشات" else "المؤرشفة") }, { menu = false; tab = 0; showArchived = !showArchived })
+                        DropdownMenuItem({ Text("الرسائل المميزة") }, { menu = false; showStars = true })
                         DropdownMenuItem({ Text("دعوة") }, { menu = false; scope.launch { attempt({ error = it }) { shareInvite(context, prefs) } } })
                         DropdownMenuItem({ Text("مشاركة التطبيق") }, { menu = false; scope.launch { attempt({ error = it }) { shareApp(context) } } })
                         DropdownMenuItem({ Text("الإعدادات") }, { menu = false; page = "settings" })
@@ -311,6 +313,7 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
             dismissButton = { TextButton({ archived = toggle("archived", archived) }) { Text(if (chat in archived) "إلغاء الأرشفة" else "أرشفة") } }
         )
     }
+    if (showStars) StarredDialog(prefs) { showStars = false }
     if (grouping) GroupDialog({ grouping = false }) { title, members ->
         grouping = false
         scope.launch {
@@ -361,6 +364,9 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
     var theming by remember { mutableStateOf(false) }
     var newGroup by remember { mutableStateOf(false) }
     var wall by remember { mutableIntStateOf(prefs.getInt("wall", 0)) }
+    var starred by remember { mutableStateOf(stars(prefs).map { it.getString("id") }.toSet()) }
+    var pinned by remember { mutableStateOf<JSONObject?>(null) }
+    var details by remember { mutableStateOf<List<JSONObject>?>(null) }
     var cleared by remember { mutableStateOf(prefs.getString("cleared_$id", "")!!) }
     var gallery by remember { mutableStateOf(false) }
     var clearing by remember { mutableStateOf(false) }
@@ -435,6 +441,7 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
             }
             val r = call(prefs, "/api/v2/chats/$id/messages")
             timer = r.optInt("timer")
+            pinned = r.optJSONObject("pinned")
             messages = r.items()
             saveCache(prefs, "msg_$id", r)
             group = r.optBoolean("group")
@@ -494,6 +501,7 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
         },
         confirmButton = { TextButton({ timing = false }) { Text("إغلاق") } }
     )
+    details?.let { list -> InfoDialog(list) { details = null } }
     if (clearing) AlertDialog(
         onDismissRequest = { clearing = false },
         title = { Text("مسح الدردشة من هذا الهاتف؟") },
@@ -580,6 +588,13 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
             if (solid != null && !darkTheme.value) Box(Modifier.matchParentSize().background(solid))
             else Image(painterResource(R.drawable.chat_bg), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop, alpha = if (darkTheme.value) 0.12f else 1f)
             Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
+                pinned?.let { p ->
+                    Text("📌 " + preview(p.getString("body")).trimEnd('\u2064'), Modifier.fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surface).clickable {
+                            val index = shown.indexOfFirst { it.getString("id") == p.getString("id") }
+                            if (index >= 0) scope.launch { state.animateScrollToItem(index) }
+                        }.padding(12.dp), maxLines = 1)
+                }
                 LazyColumn(Modifier.weight(1f).padding(horizontal = 10.dp), state) {
                     items(shown, key = { it.getString("id") }) { m ->
                         MessageBubble(m, group, clock(m.getString("created_at")),
@@ -589,6 +604,21 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
                                 scope.launch {
                                     attempt({ error = it }) { call(prefs, "/api/v2/messages/${m.getString("id")}/react", JSONObject().put("emoji", e)) }
                                 }
+                            },
+                            starred = m.getString("id") in starred,
+                            extra = buildList {
+                                val mid = m.getString("id")
+                                add((if (mid in starred) "إزالة النجمة" else "تمييز بنجمة") to {
+                                    starred = toggleStar(prefs, id, m).map { it.getString("id") }.toSet()
+                                })
+                                add((if (pinned?.optString("id") == mid) "إلغاء التثبيت" else "تثبيت") to {
+                                    scope.launch { attempt({ error = it }) { call(prefs, "/api/v2/messages/$mid/pin", JSONObject()) } }
+                                    Unit
+                                })
+                                if (m.getBoolean("mine")) add("معلومات" to {
+                                    scope.launch { attempt({ error = it }) { details = call(prefs, "/api/v2/messages/$mid/info").items() } }
+                                    Unit
+                                })
                             },
                             onForward = { forward = m.getString("id") },
                             onDelete = {
