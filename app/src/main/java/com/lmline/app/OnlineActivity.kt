@@ -596,16 +596,9 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
             if (solid != null && !darkTheme.value) Box(Modifier.matchParentSize().background(solid))
             else Image(painterResource(R.drawable.chat_bg), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop, alpha = if (darkTheme.value) 0.12f else 1f)
             Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
-                pinned?.let { p ->
-                    Text("📌 " + preview(p.getString("body")).trimEnd('\u2064'), Modifier.fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surface).clickable {
-                            val index = shown.indexOfFirst { it.getString("id") == p.getString("id") }
-                            if (index >= 0) scope.launch { state.animateScrollToItem(index) }
-                        }.padding(12.dp), maxLines = 1)
-                }
                 LazyColumn(Modifier.weight(1f).padding(horizontal = 10.dp), state) {
                     items(shown, key = { it.getString("id") }) { m ->
-                        MessageBubble(m, group, clock(m.getString("created_at")),
+                        MessageBubble(m, group, (if (pinned?.optString("id") == m.getString("id")) "📌 " else "") + clock(m.getString("created_at")),
                             onReply = { reply = it; clientId = UUID.randomUUID().toString() },
                             onEdit = { editing = m.getString("id"); reply = null; draft = it },
                             onReact = { e ->

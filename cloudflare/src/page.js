@@ -1,8 +1,8 @@
 export const page = `<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>LM Line</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no"><title>LM Line</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;background:#0b141a;color:#fff;font-family:sans-serif;text-align:center;overflow:hidden}
+body{position:fixed;inset:0;touch-action:none;user-select:none;margin:0;display:flex;flex-direction:column;background:#0b141a;color:#fff;font-family:sans-serif;text-align:center;overflow:hidden}
 header{padding:20px;z-index:2}h1{margin:0;font-size:22px}#s{margin:8px;color:#aab4bd}
 main{flex:1;position:relative;display:flex;align-items:center;justify-content:center;min-height:0}
 #them{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}

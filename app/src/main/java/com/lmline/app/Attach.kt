@@ -24,17 +24,28 @@ import androidx.core.location.LocationManagerCompat
 
 private fun locate(context: Context, send: (String) -> Unit, fail: (String) -> Unit) {
     val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-    fun deliver(l: Location?) {
-        if (l == null) fail("تعذر تحديد الموقع، فعّل خدمة الموقع")
-        else send("📍 موقعي\nhttps://maps.google.com/?q=${l.latitude},${l.longitude}")
+    if (!LocationManagerCompat.isLocationEnabled(manager)) {
+        fail("شغّل خدمة الموقع ثم أعد المحاولة")
+        context.startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+        return
     }
+    fun deliver(l: Location) = send("📍 موقعي\nhttps://maps.google.com/?q=${l.latitude},${l.longitude}")
     runCatching {
-        val providers = manager.getProviders(true)
-        val provider = providers.firstOrNull { it == "network" } ?: providers.firstOrNull { it == "gps" }
-        if (provider == null) deliver(null)
-        else LocationManagerCompat.getCurrentLocation(manager, provider, null as CancellationSignal?,
-            ContextCompat.getMainExecutor(context)) { deliver(it) }
-    }.onFailure { fail("اسمح بالوصول إلى الموقع") }
+        val enabled = manager.getProviders(true)
+        val order = listOf("fused", "gps", "network").filter { it in enabled }
+        fun attempt(i: Int) {
+            if (i >= order.size) {
+                val last = enabled.mapNotNull { runCatching { manager.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }
+                if (last != null && System.currentTimeMillis() - last.time < 10 * 60_000) deliver(last)
+                else fail("تعذر تحديد الموقع، جرّب قرب نافذة")
+                return
+            }
+            LocationManagerCompat.getCurrentLocation(manager, order[i], null as CancellationSignal?,
+                ContextCompat.getMainExecutor(context)) { l: Location? -> if (l != null) deliver(l) else attempt(i + 1) }
+        }
+        fail("جارٍ تحديد موقعك…")
+        attempt(0)
+    }.onFailure { fail("اسمح بالوصول الدقيق إلى الموقع") }
 }
 
 @Composable

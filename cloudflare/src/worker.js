@@ -16,7 +16,8 @@ const SCHEMA = [
   'peers(room TEXT, peer TEXT, PRIMARY KEY(room,peer))',
   'signals(id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT, peer TEXT, msg TEXT)'
 ].map(t => 'CREATE TABLE IF NOT EXISTS ' + t).concat(
-  'CREATE INDEX IF NOT EXISTS m_chat ON messages(chat,at)', 'CREATE INDEX IF NOT EXISTS mem_user ON members(user)');
+  'CREATE INDEX IF NOT EXISTS m_chat ON messages(chat,at)', 'CREATE INDEX IF NOT EXISTS mem_user ON members(user)',
+  "DELETE FROM messages WHERE body='🚫 تم حذف هذه الرسالة'");
 
 let ready;
 const enc = new TextEncoder();
@@ -262,7 +263,7 @@ async function handle(req, env) {
       need(msg.sender === uid, 'ليست رسالتك', 403);
       if (action === 'delete') {
         if (msg.body.startsWith('📎|')) await run('DELETE FROM files WHERE id=?', msg.body.split('|')[1]);
-        await run('UPDATE messages SET body=? WHERE id=?', '🚫 تم حذف هذه الرسالة', id);
+        await env.DB.batch(['messages WHERE id=?', 'reactions WHERE mid=?', 'pins WHERE mid=?'].map(t => q('DELETE FROM ' + t, id)));
       } else {
         const text = str(body.body).trim();
         need(action === 'edit' && text && text.length <= 9800 && !/📎\||📞\||^🚫/.test(msg.body), 'تعذر التعديل', 400);

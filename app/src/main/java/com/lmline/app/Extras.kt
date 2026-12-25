@@ -47,7 +47,7 @@ fun MessageBubble(
                 if (group && !mine) Text(m.optString("sender"), color = Color(0xFF1565C0), fontSize = 13.sp)
                 if (quote != null) Text(quote, Modifier.background(Color(0x141565C0), RoundedCornerShape(6.dp)).padding(8.dp),
                     color = Color.DarkGray, fontSize = 13.sp, maxLines = 2)
-                if (body.startsWith("📎|") || body.startsWith("📞|")) attachment(body) else {
+                if (body.startsWith("📍")) LocationCard(body) else if (body.startsWith("📎|") || body.startsWith("📞|")) attachment(body) else {
                     val big = body.length <= 8 && body.any { Character.isSurrogate(it) || it == '❤' } && body.none { it.isLetterOrDigit() }
                     Text(body, fontSize = if (big) 40.sp else 16.sp)
                     val link = Regex("""https?://\S+""").find(body)?.value
