@@ -25,7 +25,7 @@ const val REPLY_MARK = '\u2063'
 @Composable
 fun MessageBubble(
     m: JSONObject, group: Boolean, time: String,
-    starred: Boolean, extra: List<Pair<String, () -> Unit>>, onReply: (String) -> Unit, onEdit: (String) -> Unit, onForward: () -> Unit, onReact: (String) -> Unit, onDelete: () -> Unit, attachment: @Composable (String) -> Unit
+    selected: Boolean?, onSelect: () -> Unit, starred: Boolean, extra: List<Pair<String, () -> Unit>>, onReply: (String) -> Unit, onEdit: (String) -> Unit, onForward: () -> Unit, onReact: (String) -> Unit, onDelete: () -> Unit, attachment: @Composable (String) -> Unit
 ) {
     val mine = m.getBoolean("mine")
     val raw = m.getString("body")
@@ -37,16 +37,25 @@ fun MessageBubble(
     var menu by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
-    Box(Modifier.fillMaxWidth().padding(vertical = 2.dp), if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
+    Box(Modifier.fillMaxWidth().background(if (selected == true) Color(0x441565C0) else Color.Transparent)
+        .combinedClickable(enabled = selected != null, onClick = onSelect).padding(vertical = 2.dp), if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
         Box {
             Column(Modifier.widthIn(max = 300.dp)
                 .background(if (mine) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface, RoundedCornerShape(10.dp))
-                .combinedClickable(onClick = {}, onLongClick = { menu = true })
+                .combinedClickable(onClick = { if (selected != null) onSelect() }, onLongClick = { if (selected == null) menu = true else onSelect() })
                 .padding(10.dp, 5.dp), horizontalAlignment = Alignment.End) {
                 if (group && !mine) Text(m.optString("sender"), color = Color(0xFF1565C0), fontSize = 13.sp)
                 if (quote != null) Text(quote, Modifier.background(Color(0x141565C0), RoundedCornerShape(6.dp)).padding(8.dp),
                     color = Color.DarkGray, fontSize = 13.sp, maxLines = 2)
-                if (body.startsWith("📎|") || body.startsWith("📞|")) attachment(body) else Text(body, fontSize = 16.sp)
+                if (body.startsWith("📎|") || body.startsWith("📞|")) attachment(body) else {
+                    val big = body.length <= 8 && body.any { Character.isSurrogate(it) || it == '❤' } && body.none { it.isLetterOrDigit() }
+                    Text(body, fontSize = if (big) 40.sp else 16.sp)
+                    val link = Regex("""https?://\S+""").find(body)?.value
+                    if (link != null) {
+                        val opener = androidx.compose.ui.platform.LocalUriHandler.current
+                        TextButton({ runCatching { opener.openUri(link) } }) { Text("فتح الرابط") }
+                    }
+                }
                 if (!m.isNull("reactions")) Text(m.optString("reactions"), Modifier.background(MaterialTheme.colorScheme.surface, RoundedCornerShape(10.dp)).padding(horizontal = 6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text((if (starred) "★ " else "") + (if (edited) "معدّلة · $time" else time), color = Color.Gray, fontSize = 11.sp)

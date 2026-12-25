@@ -367,6 +367,14 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
     var starred by remember { mutableStateOf(stars(prefs).map { it.getString("id") }.toSet()) }
     var pinned by remember { mutableStateOf<JSONObject?>(null) }
     var details by remember { mutableStateOf<List<JSONObject>?>(null) }
+    var picked by remember { mutableStateOf(emptySet<String>()) }
+    fun sendText(text: String) {
+        scope.launch {
+            attempt({ error = it }) {
+                call(prefs, "/api/v1/conversations/$id/messages", JSONObject().put("clientMessageId", UUID.randomUUID().toString()).put("body", text))
+            }
+        }
+    }
     var cleared by remember { mutableStateOf(prefs.getString("cleared_$id", "")!!) }
     var gallery by remember { mutableStateOf(false) }
     var clearing by remember { mutableStateOf(false) }
@@ -519,7 +527,7 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
         ForwardDialog(cached(prefs, "chats"), { forward = null }) { target ->
             forward = null
             scope.launch {
-                attempt({ error = it }) { call(prefs, "/api/v2/messages/$mid/forward", JSONObject().put("chatId", target)) }
+                attempt({ error = it }) { mid.split(",").forEach { call(prefs, "/api/v2/messages/$it/forward", JSONObject().put("chatId", target)) } }
             }
         }
     }
@@ -605,9 +613,12 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
                                     attempt({ error = it }) { call(prefs, "/api/v2/messages/${m.getString("id")}/react", JSONObject().put("emoji", e)) }
                                 }
                             },
+                            selected = if (picked.isEmpty()) null else m.getString("id") in picked,
+                            onSelect = { val mid = m.getString("id"); picked = if (mid in picked) picked - mid else picked + mid },
                             starred = m.getString("id") in starred,
                             extra = buildList {
                                 val mid = m.getString("id")
+                                add("تحديد" to { picked = setOf(mid) })
                                 add((if (mid in starred) "إزالة النجمة" else "تمييز بنجمة") to {
                                     starred = toggleStar(prefs, id, m).map { it.getString("id") }.toSet()
                                 })
@@ -635,6 +646,25 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
                 if (editing != null) Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("تعديل الرسالة", Modifier.weight(1f), color = Green)
                     Tool(Icons.Default.Close, "إلغاء التعديل", Color.Gray) { editing = null; draft = "" }
+                }
+                if (picked.isNotEmpty()) {
+                    val chosen = messages.filter { it.getString("id") in picked }
+                    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${picked.size}", Modifier.weight(1f).padding(horizontal = 16.dp), color = Green)
+                        TextButton({
+                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(chosen.joinToString("\n") { preview(it.getString("body")) }))
+                            picked = emptySet()
+                        }) { Text("نسخ") }
+                        TextButton({ forward = chosen.joinToString(",") { it.getString("id") }; picked = emptySet() }) { Text("تحويل") }
+                        if (chosen.all { it.getBoolean("mine") }) TextButton({
+                            picked = emptySet()
+                            scope.launch {
+                                attempt({ error = it }) { chosen.forEach { call(prefs, "/api/v2/messages/${it.getString("id")}/delete", JSONObject()) } }
+                            }
+                        }) { Text("حذف", color = Color.Red) }
+                        Tool(Icons.Default.Close, "إلغاء", Color.Gray) { picked = emptySet() }
+                    }
                 }
                 reply?.let {
                     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -665,7 +695,7 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
                         leadingIcon = { Tool(Icons.Default.EmojiEmotions, "إيموجي", Color.Gray) { emoji = !emoji } },
                         trailingIcon = {
                             Row {
-                                Tool(Icons.Default.AttachFile, "إرفاق", Color.Gray) { picker.launch("*/*") }
+                                AttachButton({ picker.launch("*/*") }, { sendText(it) }, { error = it })
                                 if (draft.isEmpty()) Tool(Icons.Default.PhotoCamera, "الكاميرا", Color.Gray) { takePhoto() }
                             }
                         },
