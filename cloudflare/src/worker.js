@@ -52,7 +52,7 @@ async function handle(req, env) {
   if (+req.headers.get('content-length') > 3e6) throw new Fail(413, 'الحجم كبير، الحد نحو 1.4 ميغابايت');
   const body = req.method === 'POST' ? await req.json().catch(() => ({})) : {};
   const str = v => String(v ?? '');
-  const name = v => str(v).trim().toLowerCase();
+  const name = v => str(v).normalize('NFKC').trim().toLowerCase().replace(/[٠-٩۰-۹]/g, d => d.charCodeAt(0) & 15);
   const userId = async v => (await one('SELECT id FROM users WHERE username=?', name(v)))?.id;
   let m;
 
@@ -76,8 +76,8 @@ async function handle(req, env) {
 
   if (path === '/auth/register' || path === '/auth/login') {
     const username = name(body.username), password = str(body.password);
-    need(/^[a-z0-9_]{3,30}$/.test(username) && password.length >= 8 && password.length <= 200,
-      'اسم المستخدم 3-30 (a-z 0-9 _) وكلمة المرور 8 أحرف على الأقل', 400);
+    need(/^[\p{L}\p{M}\p{N}_.+-]{3,30}$/u.test(username) && password.length >= 8 && password.length <= 200,
+      'اسم المستخدم 3-30 حرفاً أو رقماً بلا مسافات، وكلمة المرور 8 أحرف على الأقل', 400);
     let user = await one('SELECT id,salt,hash FROM users WHERE username=?', username);
     if (path === '/auth/login') {
       const tries = await one('SELECT n FROM attempts WHERE username=? AND at>?', username, Date.now() - 9e5);
@@ -89,10 +89,11 @@ async function handle(req, env) {
       await run('DELETE FROM attempts WHERE username=?', username);
     }
     if (path === '/auth/register') {
+      need(!env.INVITE_CODE || str(body.invite).trim() === env.INVITE_CODE, 'رمز الدعوة غير صحيح', 403);
       need(!user, 'اسم المستخدم محجوز', 409);
       const salt = uuid();
       user = { id: uuid() };
-      await run('INSERT INTO users (id,username,salt,hash,name) VALUES (?,?,?,?,?)', user.id, username, salt, await hashPassword(password, salt), username);
+      await run('INSERT INTO users (id,username,salt,hash,name) VALUES (?,?,?,?,?)', user.id, username, salt, await hashPassword(password, salt), str(body.name).trim().slice(0, 60) || username);
     }
     return json({ id: user.id, token: await token(user.id, env.JWT_SECRET) });
   }
@@ -272,6 +273,7 @@ async function handle(req, env) {
       WHERE me.user=?1 AND x.body LIKE '📞|%' ORDER BY x.at DESC LIMIT 50`, uid);
     return json({ items: rows.map(r => ({ ...r, mine: !!r.mine, video: r.body.endsWith('|1'), created_at: iso(r.at) })) });
   }
+  if (path === '/api/v2/invite') return json({ code: env.INVITE_CODE ?? '' });
   if (path === '/api/v2/users') {
     const rows = await all('SELECT username,name,about,avatar,id=? AS me FROM users ORDER BY name LIMIT 100', uid);
     return json({ items: rows.map(u => ({ ...u, me: !!u.me })) });

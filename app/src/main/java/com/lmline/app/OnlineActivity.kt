@@ -176,16 +176,19 @@ fun Bar(content: @Composable RowScope.() -> Unit) {
 
 @Composable
 private fun Login(prefs: SharedPreferences, done: () -> Unit) {
-    var url by remember { mutableStateOf(prefs.getString("url", "https://")!!) }
     var user by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+    var invite by remember { mutableStateOf("") }
+    var creating by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    fun auth(mode: String) = scope.launch {
+    fun submit() = scope.launch {
         attempt({ error = it }) {
-            prefs.edit().putString("url", url).remove("token").apply()
+            prefs.edit().putString("url", SERVER).remove("token").apply()
             clearCache(prefs)
-            val r = call(prefs, "/auth/$mode", JSONObject().put("username", user).put("password", pass))
+            val body = JSONObject().put("username", user).put("password", pass).put("name", name).put("invite", invite)
+            val r = call(prefs, if (creating) "/auth/register" else "/auth/login", body)
             prefs.edit().putString("token", r.getString("token")).apply()
             done()
         }
@@ -193,12 +196,13 @@ private fun Login(prefs: SharedPreferences, done: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Bar { Text("LM Line", Modifier.padding(start = 12.dp), color = Color.White, fontSize = 22.sp) }
         Column(Modifier.weight(1f).padding(24.dp).imePadding(), Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
-            OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("عنوان الخادم") }, singleLine = true)
-            OutlinedTextField(user, { user = it }, Modifier.fillMaxWidth(), label = { Text("اسم المستخدم") }, singleLine = true)
-            OutlinedTextField(pass, { pass = it }, Modifier.fillMaxWidth(), label = { Text("كلمة المرور") },
+            if (creating) OutlinedTextField(name, { name = it.take(60) }, Modifier.fillMaxWidth(), label = { Text("الاسم (بأي لغة)") }, singleLine = true)
+            OutlinedTextField(user, { user = it.take(30) }, Modifier.fillMaxWidth(), label = { Text("اسم المستخدم أو رقم الهاتف") }, singleLine = true)
+            OutlinedTextField(pass, { pass = it }, Modifier.fillMaxWidth(), label = { Text("كلمة المرور (8 أحرف على الأقل)") },
                 singleLine = true, visualTransformation = PasswordVisualTransformation())
-            Button({ auth("login") }, Modifier.fillMaxWidth()) { Text("دخول") }
-            OutlinedButton({ auth("register") }, Modifier.fillMaxWidth()) { Text("حساب جديد") }
+            if (creating) OutlinedTextField(invite, { invite = it }, Modifier.fillMaxWidth(), label = { Text("رمز الدعوة") }, singleLine = true)
+            Button({ submit() }, Modifier.fillMaxWidth()) { Text(if (creating) "إنشاء الحساب" else "دخول") }
+            TextButton({ creating = !creating; error = "" }, Modifier.fillMaxWidth()) { Text(if (creating) "لدي حساب" else "حساب جديد") }
             Text(error, color = MaterialTheme.colorScheme.error)
         }
     }
@@ -214,6 +218,7 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
     var grouping by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
     var pinned by remember { mutableStateOf(prefs.getStringSet("pinned", emptySet())!!.toSet()) }
     var muted by remember { mutableStateOf(prefs.getStringSet("muted", emptySet())!!.toSet()) }
     var archived by remember { mutableStateOf(prefs.getStringSet("archived", emptySet())!!.toSet()) }
@@ -241,6 +246,8 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
                         DropdownMenuItem({ Text("محادثة جديدة") }, { menu = false; adding = true })
                         DropdownMenuItem({ Text("مجموعة جديدة") }, { menu = false; grouping = true })
                         DropdownMenuItem({ Text(if (showArchived) "العودة للدردشات" else "المؤرشفة") }, { menu = false; tab = 0; showArchived = !showArchived })
+                        DropdownMenuItem({ Text("دعوة") }, { menu = false; scope.launch { attempt({ error = it }) { shareInvite(context, prefs) } } })
+                        DropdownMenuItem({ Text("مشاركة التطبيق") }, { menu = false; scope.launch { attempt({ error = it }) { shareApp(context) } } })
                         DropdownMenuItem({ Text("الإعدادات") }, { menu = false; page = "settings" })
                     }
                 }

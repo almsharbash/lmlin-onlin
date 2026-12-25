@@ -158,6 +158,8 @@ fun SettingsPage(prefs: SharedPreferences, back: () -> Unit, logout: () -> Unit)
                 Text("الوضع الداكن", Modifier.padding(end = 12.dp))
                 Switch(darkTheme.value, { darkTheme.value = it; prefs.edit().putBoolean("dark", it).apply() })
             }
+            Button({ scope.launch { attempt({ status = it }) { shareInvite(context, prefs) } } }, Modifier.fillMaxWidth()) { Text("دعوة صديق") }
+            OutlinedButton({ scope.launch { attempt({ status = it }) { shareApp(context) } } }, Modifier.fillMaxWidth()) { Text("مشاركة التطبيق") }
             PinSetting(prefs)
             var old by remember { mutableStateOf("") }
             var next by remember { mutableStateOf("") }
