@@ -32,6 +32,7 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 
 val avatars = mutableStateMapOf<String, ImageBitmap>()
+val darkTheme = mutableStateOf(false)
 
 fun saveCache(prefs: SharedPreferences, key: String, value: JSONObject) {
     if (prefs.contains("token")) prefs.edit().putString("cache_$key", value.toString()).apply()
@@ -153,6 +154,10 @@ fun SettingsPage(prefs: SharedPreferences, back: () -> Unit, logout: () -> Unit)
             Button({ save(JSONObject().put("name", name).put("about", about)) }, Modifier.fillMaxWidth(), enabled = loaded) { Text("حفظ") }
             if (status.isNotEmpty()) Text(status, color = Green)
             HorizontalDivider()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("الوضع الداكن", Modifier.padding(end = 12.dp))
+                Switch(darkTheme.value, { darkTheme.value = it; prefs.edit().putBoolean("dark", it).apply() })
+            }
             PinSetting(prefs)
             var old by remember { mutableStateOf("") }
             var next by remember { mutableStateOf("") }

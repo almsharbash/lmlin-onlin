@@ -40,14 +40,14 @@ fun MessageBubble(
     Box(Modifier.fillMaxWidth().padding(vertical = 2.dp), if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
         Box {
             Column(Modifier.widthIn(max = 300.dp)
-                .background(if (mine) Color(0xFFD6E9FF) else Color.White, RoundedCornerShape(10.dp))
+                .background(if (mine) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface, RoundedCornerShape(10.dp))
                 .combinedClickable(onClick = {}, onLongClick = { menu = true })
                 .padding(10.dp, 5.dp), horizontalAlignment = Alignment.End) {
                 if (group && !mine) Text(m.optString("sender"), color = Color(0xFF1565C0), fontSize = 13.sp)
                 if (quote != null) Text(quote, Modifier.background(Color(0x141565C0), RoundedCornerShape(6.dp)).padding(8.dp),
                     color = Color.DarkGray, fontSize = 13.sp, maxLines = 2)
                 if (body.startsWith("📎|") || body.startsWith("📞|")) attachment(body) else Text(body, fontSize = 16.sp)
-                if (!m.isNull("reactions")) Text(m.optString("reactions"), Modifier.background(Color.White, RoundedCornerShape(10.dp)).padding(horizontal = 6.dp))
+                if (!m.isNull("reactions")) Text(m.optString("reactions"), Modifier.background(MaterialTheme.colorScheme.surface, RoundedCornerShape(10.dp)).padding(horizontal = 6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (edited) "معدّلة · $time" else time, color = Color.Gray, fontSize = 11.sp)
                     if (mine) Icon(if (m.getInt("status") == 0) Icons.Filled.Done else Icons.Filled.DoneAll, null,

@@ -107,8 +107,10 @@ class OnlineActivity : ComponentActivity() {
         val prefs = getSharedPreferences("session", MODE_PRIVATE)
         androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
         if (savedInstanceState == null) appLocked.value = prefs.contains("pin")
+        darkTheme.value = prefs.getBoolean("dark", false)
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Green, background = Color.White, secondaryContainer = Color(0xFFD6E9FF), surface = Color.White)) {
+            MaterialTheme(colorScheme = if (darkTheme.value) darkColorScheme(primary = Color(0xFF64A9F0), secondaryContainer = Color(0xFF14416B))
+                else lightColorScheme(primary = Green, background = Color.White, secondaryContainer = Color(0xFFD6E9FF), surface = Color.White)) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Surface(Modifier.fillMaxSize()) {
                         var logged by remember { mutableStateOf(prefs.contains("token")) }
@@ -274,7 +276,7 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
             else Text("قريباً", Modifier.align(Alignment.Center), color = Color.Gray)
             if (error.isNotEmpty()) Text(error, Modifier.align(Alignment.BottomCenter).padding(8.dp), color = Color.Red)
         }
-        NavigationBar(containerColor = Color.White) {
+        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
             listOf("الدردشات" to Icons.AutoMirrored.Filled.Chat, "المستجدات" to Icons.Default.DonutLarge,
                 "المجتمعات" to Icons.Default.Groups, "المكالمات" to Icons.Default.Call).forEachIndexed { i, item ->
                 NavigationBarItem(tab == i, { tab = i }, { Icon(item.second, null) }, label = { Text(item.first) })
@@ -343,6 +345,10 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
     var reply by remember { mutableStateOf<String?>(null) }
     var search by remember { mutableStateOf<String?>(null) }
     var more by remember { mutableStateOf(false) }
+    var queue by remember { mutableStateOf(cached(prefs, "out_$id")) }
+    var timer by remember { mutableIntStateOf(0) }
+    var timing by remember { mutableStateOf(false) }
+    fun keep(list: List<JSONObject>) { queue = list; saveCache(prefs, "out_$id", JSONObject().put("items", org.json.JSONArray(list))) }
     var cleared by remember { mutableStateOf(prefs.getString("cleared_$id", "")!!) }
     var gallery by remember { mutableStateOf(false) }
     var clearing by remember { mutableStateOf(false) }
@@ -408,7 +414,15 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
     DisposableEffect(Unit) { onDispose { recorder?.release() } }
     BackHandler(onBack = back)
     LaunchedEffect(id) {
-        while (true) { attempt({ error = it }) { val r = call(prefs, "/api/v2/chats/$id/messages")
+        while (true) { attempt({ error = it }) { 
+            for (item in queue.toList()) {
+                try { call(prefs, "/api/v1/conversations/$id/messages", item) }
+                catch (e: java.io.IOException) { break }
+                catch (e: IllegalStateException) { }
+                keep(queue.filter { it.getString("clientMessageId") != item.getString("clientMessageId") })
+            }
+            val r = call(prefs, "/api/v2/chats/$id/messages")
+            timer = r.optInt("timer")
             messages = r.items()
             saveCache(prefs, "msg_$id", r)
             group = r.optBoolean("group")
@@ -440,13 +454,34 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
         val messageId = clientId
         scope.launch {
             attempt({ error = it }) {
-                call(prefs, "/api/v1/conversations/$id/messages", JSONObject().put("clientMessageId", messageId).put("body", text))
+                val outgoing = JSONObject().put("clientMessageId", messageId).put("body", text)
+                try { call(prefs, "/api/v1/conversations/$id/messages", outgoing) }
+                catch (e: java.io.IOException) { keep(queue + outgoing) }
                 if (draft == typed) { draft = ""; reply = null; clientId = UUID.randomUUID().toString() }
             }
             sending = false
         }
     }
     if (gallery) MediaDialog(shown, { gallery = false }) { Attachment(prefs, it) }
+    if (timing) AlertDialog(
+        onDismissRequest = { timing = false },
+        title = { Text("اختفاء الرسائل الجديدة بعد") },
+        text = {
+            Column {
+                listOf("إيقاف" to 0, "24 ساعة" to 86400, "7 أيام" to 604800).forEach { (label, seconds) ->
+                    TextButton({
+                        timing = false
+                        scope.launch {
+                            attempt({ error = it }) {
+                                call(prefs, "/api/v2/chats/$id/timer", JSONObject().put("seconds", seconds)); timer = seconds
+                            }
+                        }
+                    }) { Text(if (timer == seconds) "✓ $label" else label) }
+                }
+            }
+        },
+        confirmButton = { TextButton({ timing = false }) { Text("إغلاق") } }
+    )
     if (clearing) AlertDialog(
         onDismissRequest = { clearing = false },
         title = { Text("مسح الدردشة من هذا الهاتف؟") },
@@ -506,6 +541,7 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
                         muted = if (id in muted) muted - id else muted + id
                         prefs.edit().putStringSet("muted", muted).apply()
                     })
+                    DropdownMenuItem({ Text(if (timer > 0) "الرسائل ذاتية الاختفاء ⏱" else "الرسائل ذاتية الاختفاء") }, { more = false; timing = true })
                     DropdownMenuItem({ Text("مسح محتوى الدردشة") }, { more = false; clearing = true })
                     DropdownMenuItem({ Text(if (search == null) "بحث" else "إغلاق البحث") },
                         { more = false; search = if (search == null) "" else null })
@@ -513,7 +549,7 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
             }
         }
         Box(Modifier.weight(1f)) {
-            Image(painterResource(R.drawable.chat_bg), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+            Image(painterResource(R.drawable.chat_bg), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop, alpha = if (darkTheme.value) 0.12f else 1f)
             Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
                 LazyColumn(Modifier.weight(1f).padding(horizontal = 10.dp), state) {
                     items(shown, key = { it.getString("id") }) { m ->
@@ -533,13 +569,16 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
                             }) { Attachment(prefs, it) }
                     }
                 }
+                queue.forEach {
+                    Text("🕓 " + preview(it.getString("body")), Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(8.dp), color = Color.Gray)
+                }
                 if (error.isNotEmpty()) Text(error, color = Color.Red)
-                if (editing != null) Row(Modifier.fillMaxWidth().background(Color.White).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (editing != null) Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("تعديل الرسالة", Modifier.weight(1f), color = Green)
                     Tool(Icons.Default.Close, "إلغاء التعديل", Color.Gray) { editing = null; draft = "" }
                 }
                 reply?.let {
-                    Row(Modifier.fillMaxWidth().background(Color.White).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("رد على: $it", Modifier.weight(1f), maxLines = 1, color = Green)
                         Tool(Icons.Default.Close, "إلغاء الرد", Color.Gray) { reply = null; clientId = UUID.randomUUID().toString() }
                     }
@@ -548,7 +587,7 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
                 if (recorder != null) {
                     var elapsed by remember { mutableIntStateOf(0) }
                     LaunchedEffect(Unit) { while (true) { delay(1000); elapsed += 1000 } }
-                    Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp),
+                    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("● ${formatDuration(elapsed)}", Modifier.weight(1f), color = Color.Red)
                         TextButton({ stopRecording(false) }) { Text("إلغاء التسجيل", color = Color.Red) }
@@ -571,14 +610,14 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
                                 if (draft.isEmpty()) Tool(Icons.Default.PhotoCamera, "الكاميرا", Color.Gray) { takePhoto() }
                             }
                         },
-                        colors = TextFieldDefaults.colors(focusedContainerColor = Color.White, unfocusedContainerColor = Color.White,
+                        colors = TextFieldDefaults.colors(focusedContainerColor = MaterialTheme.colorScheme.surface, unfocusedContainerColor = MaterialTheme.colorScheme.surface,
                             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
                     Box(Modifier.padding(start = 6.dp).size(52.dp).clip(CircleShape).background(Green).clickable { send() }, Alignment.Center) {
                         Icon(if (draft.isBlank() && recorder == null) Icons.Default.Mic else Icons.AutoMirrored.Filled.Send,
                             if (draft.isBlank()) "تسجيل صوتي" else "إرسال", tint = Color.White)
                     }
                 }
-                if (emoji) LazyVerticalGrid(GridCells.Adaptive(46.dp), Modifier.height(220.dp).background(Color.White)) {
+                if (emoji) LazyVerticalGrid(GridCells.Adaptive(46.dp), Modifier.height(220.dp).background(MaterialTheme.colorScheme.surface)) {
                     items("😀 😁 😂 🤣 😊 😍 🥰 😘 😎 🤔 😴 😢 😭 😡 🥳 😇 🙄 😅 😉 🤝 👍 👎 👏 🙏 💪 👋 ✌️ 👌 ❤️ 💙 💔 🌹 🔥 ✨ 🎉 🎂 ☕ ⚽ 🚗 ✅".split(" ")) { e ->
                         Text(e, Modifier.clickable { draft += e; clientId = UUID.randomUUID().toString() }.padding(9.dp), fontSize = 24.sp)
                     }

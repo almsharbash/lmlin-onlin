@@ -10,6 +10,7 @@ const SCHEMA = [
   'blocks(blocker TEXT, blocked TEXT, PRIMARY KEY(blocker,blocked))',
   'typing(chat TEXT, user TEXT, at INTEGER, PRIMARY KEY(chat,user))',
   'statuses(id TEXT PRIMARY KEY, user TEXT, text TEXT, image TEXT, at INTEGER)',
+  'timers(chat TEXT PRIMARY KEY, seconds INTEGER, since INTEGER)',
   'attempts(username TEXT PRIMARY KEY, n INTEGER, at INTEGER)',
   'peers(room TEXT, peer TEXT, PRIMARY KEY(room,peer))',
   'signals(id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT, peer TEXT, msg TEXT)'
@@ -156,7 +157,19 @@ async function handle(req, env) {
       await post(chat, text, str(body.clientMessageId));
       return json({ ok: true });
     }
+    if (action === 'timer' && req.method === 'POST') {
+      const seconds = [0, 86400, 604800].includes(body.seconds) ? body.seconds : 0;
+      if (seconds) await run('INSERT OR REPLACE INTO timers VALUES (?,?,?)', chat, seconds, now);
+      else await run('DELETE FROM timers WHERE chat=?', chat);
+      return json({ ok: true });
+    }
     if (action === 'messages') {
+      const timer = await one('SELECT seconds,since FROM timers WHERE chat=?', chat);
+      if (timer) {
+        const old = now - timer.seconds * 1000;
+        await run(`DELETE FROM files WHERE id IN (SELECT substr(body,3,36) FROM messages WHERE chat=? AND at>=? AND at<? AND body LIKE '📎|%')`, chat, timer.since, old);
+        await run('DELETE FROM messages WHERE chat=? AND at>=? AND at<?', chat, timer.since, old);
+      }
       const rows = await all(`SELECT * FROM (SELECT x.id,x.body,x.at,x.sender=?2 AS mine,u.username AS sender,
         (SELECT group_concat(emoji,'') FROM reactions r WHERE r.mid=x.id) AS reactions
         FROM messages x LEFT JOIN users u ON u.id=x.sender WHERE x.chat=?1 ORDER BY x.at DESC LIMIT 200) ORDER BY at`, chat, uid);
@@ -167,7 +180,7 @@ async function handle(req, env) {
       const isGroup = !!await group(chat);
       return json({
         items: rows.map(r => ({ ...r, mine: !!r.mine, created_at: iso(r.at), status: r.at <= read ? 2 : r.at <= seen ? 1 : 0 })),
-        group: isGroup, members: others.map(o => o.username).join('، '),
+        timer: timer?.seconds ?? 0, group: isGroup, members: others.map(o => o.username).join('، '),
         online: !isGroup && others[0]?.seen > now - 15000, lastSeen: iso(others[0]?.seen),
         blocked: !!await one('SELECT 1 FROM blocks b JOIN members o ON o.user=b.blocked WHERE o.chat=? AND b.blocker=?', chat, uid),
         typing: (await all('SELECT u.username FROM typing t JOIN users u ON u.id=t.user WHERE t.chat=? AND t.user<>? AND t.at>?', chat, uid, now - 4000))
