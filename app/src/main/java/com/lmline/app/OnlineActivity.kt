@@ -2,6 +2,7 @@ package com.lmline.app
 
 import android.content.SharedPreferences
 import android.Manifest
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import android.content.Context
@@ -195,7 +196,7 @@ private fun Login(prefs: SharedPreferences, done: () -> Unit) {
     }
     Column(Modifier.fillMaxSize()) {
         Bar { Text("LM Line", Modifier.padding(start = 12.dp), color = Color.White, fontSize = 22.sp) }
-        Column(Modifier.weight(1f).padding(24.dp).imePadding(), Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
+        Column(Modifier.weight(1f).navigationBarsPadding().imePadding().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(24.dp), Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
             if (creating) OutlinedTextField(name, { name = it.take(60) }, Modifier.fillMaxWidth(), label = { Text("الاسم (بأي لغة)") }, singleLine = true)
             OutlinedTextField(user, { user = it.take(30) }, Modifier.fillMaxWidth(), label = { Text("اسم المستخدم أو رقم الهاتف") }, singleLine = true)
             OutlinedTextField(pass, { pass = it }, Modifier.fillMaxWidth(), label = { Text("كلمة المرور (8 أحرف على الأقل)") },

@@ -70,7 +70,7 @@ fun ContactsPage(prefs: SharedPreferences, back: () -> Unit, open: (Pair<String,
     LaunchedEffect(Unit) {
         attempt({ error = it }) { val r = loadUsers(prefs); saveCache(prefs, "users", r); users = r.items() }
     }
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         Bar {
             Tool(Icons.AutoMirrored.Filled.ArrowBack, "رجوع", onClick = back)
             Text("جهات الاتصال", color = Color.White, fontSize = 20.sp)
@@ -144,7 +144,7 @@ fun SettingsPage(prefs: SharedPreferences, back: () -> Unit, logout: () -> Unit)
             Tool(Icons.AutoMirrored.Filled.ArrowBack, "رجوع", onClick = back)
             Text("الإعدادات", color = Color.White, fontSize = 20.sp)
         }
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp).imePadding(),
+        Column(Modifier.navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(20.dp),
             Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
             Box(Modifier.clickable(enabled = loaded) { picker.launch("image/*") }) { Avatar(username, 110) }
             TextButton({ picker.launch("image/*") }, enabled = loaded) { Text("تغيير الصورة") }

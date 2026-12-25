@@ -35,6 +35,7 @@ fun MessageBubble(
     val edited = content.endsWith('\u2064')
     val body = content.trimEnd('\u2064')
     var menu by remember { mutableStateOf(false) }
+    var translation by remember(m.getString("id"), m.getString("body")) { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     Box(Modifier.fillMaxWidth().background(if (selected == true) Color(0x441565C0) else Color.Transparent)
@@ -56,6 +57,7 @@ fun MessageBubble(
                         TextButton({ runCatching { opener.openUri(link) } }) { Text("فتح الرابط") }
                     }
                 }
+                translation?.let { Text(it, Modifier.background(Color(0x141565C0), RoundedCornerShape(6.dp)).padding(8.dp), fontSize = 15.sp) }
                 if (!m.isNull("reactions")) Text(m.optString("reactions"), Modifier.background(MaterialTheme.colorScheme.surface, RoundedCornerShape(10.dp)).padding(horizontal = 6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text((if (starred) "★ " else "") + (if (edited) "معدّلة · $time" else time), color = Color.Gray, fontSize = 11.sp)
@@ -69,11 +71,9 @@ fun MessageBubble(
                     TextButton({ menu = false; onReact(e) }, Modifier.width(44.dp), contentPadding = PaddingValues(0.dp)) { Text(e, fontSize = 22.sp) }
                 } }
                 val plain = if (body.startsWith("📎|")) "📎 مرفق" else if (body.startsWith("📞|")) "📞 مكالمة" else body
-                val handler = androidx.compose.ui.platform.LocalUriHandler.current
-                DropdownMenuItem({ Text("ترجمة") }, {
+                DropdownMenuItem({ Text(if (translation == null) "ترجمة" else "إخفاء الترجمة") }, {
                     menu = false
-                    val target = if (plain.any { it in '\u0600'..'\u06FF' }) "en" else "ar"
-                    handler.openUri("https://translate.google.com/?sl=auto&tl=$target&op=translate&text=" + android.net.Uri.encode(plain))
+                    if (translation == null) translateText(plain) { translation = it } else translation = null
                 })
                 DropdownMenuItem({ Text("رد") }, { menu = false; onReply(plain.replace('\n', ' ').take(100)) })
                 DropdownMenuItem({ Text("نسخ") }, { menu = false; clipboard.setText(AnnotatedString(plain)) })

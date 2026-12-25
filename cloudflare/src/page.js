@@ -1,20 +1,21 @@
 export const page = `<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no"><title>LM Line</title>
 <style>
-*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-body{position:fixed;inset:0;touch-action:none;user-select:none;margin:0;display:flex;flex-direction:column;background:#0b141a;color:#fff;font-family:sans-serif;text-align:center;overflow:hidden}
-header{padding:20px;z-index:2}h1{margin:0;font-size:22px}#s{margin:8px;color:#aab4bd}
-main{flex:1;position:relative;display:flex;align-items:center;justify-content:center;min-height:0}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{width:100%;height:100%;overflow:hidden}
+body{position:fixed;inset:0;touch-action:none;user-select:none;display:flex;flex-direction:column;background:#0b141a;color:#fff;font-family:sans-serif;text-align:center;-webkit-text-size-adjust:none}
+header{padding:4vmin 3vmin;z-index:2}h1{font-size:5.5vmin}#s{margin-top:2vmin;color:#aab4bd;font-size:4vmin}
+main{flex:1;position:relative;display:flex;align-items:center;justify-content:center;min-height:0;overflow:hidden}
 #them{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-#me{position:absolute;top:8px;left:12px;width:28%;border-radius:14px;z-index:2;transform:scaleX(-1)}
-#face{width:180px;height:180px;border-radius:50%;background:#1565c0;display:flex;align-items:center;justify-content:center;font-size:42px}
+#me{position:absolute;top:2vmin;left:3vmin;width:28%;max-height:45%;object-fit:cover;border-radius:4vmin;z-index:2;transform:scaleX(-1)}
+#face{width:42vmin;height:42vmin;max-height:80%;aspect-ratio:1;border-radius:50%;background:#1565c0;display:flex;align-items:center;justify-content:center;font-size:11vmin}
 .off{display:none!important}
-nav{margin:10px;padding:18px 8px;background:#151d22;border-radius:32px;display:grid;grid-template-columns:repeat(4,1fr);z-index:2}
-button{background:none;border:0;color:#fff;font-size:13px;padding:0}
-button i{display:flex;width:62px;height:62px;margin:0 auto 8px;border-radius:50%;background:#232d33;align-items:center;justify-content:center;transition:transform .1s}
+nav{flex:none;margin:2.5vmin;padding:4vmin 1vmin;background:#151d22;border-radius:8vmin;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));z-index:2}
+button{background:none;border:0;color:#fff;font-size:3.4vmin;min-width:0;font-family:inherit}
+button i{display:flex;width:16vmin;height:16vmin;margin:0 auto 2vmin;border-radius:50%;background:#232d33;align-items:center;justify-content:center;transition:transform .1s}
 button:active i{transform:scale(.9);background:#3a474f}button.on i{background:#fff}button.on svg{stroke:#0b141a}
 #end i{background:#e9003f}
-svg{width:28px;height:28px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+svg{width:7vmin;height:7vmin;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 </style>
 <header><h1>LM Line</h1><p id="s">جارٍ الاتصال…</p></header>
 <main><video id="them" autoplay playsinline class="off"></video><video id="me" autoplay playsinline muted class="off"></video><div id="face">LM</div></main>
