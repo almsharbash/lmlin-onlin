@@ -273,6 +273,7 @@ private fun Chats(prefs: SharedPreferences, open: (Pair<String, String>) -> Unit
                     containerColor = Green, contentColor = Color.White) { Icon(Icons.AutoMirrored.Filled.Chat, "محادثة جديدة") }
             } else if (tab == 1) StatusTab(prefs)
             else if (tab == 3) CallsTab(prefs)
+            else if (tab == 2) CommunitiesTab(prefs, open)
             else Text("قريباً", Modifier.align(Alignment.Center), color = Color.Gray)
             if (error.isNotEmpty()) Text(error, Modifier.align(Alignment.BottomCenter).padding(8.dp), color = Color.Red)
         }
@@ -349,6 +350,10 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
     var timer by remember { mutableIntStateOf(0) }
     var timing by remember { mutableStateOf(false) }
     fun keep(list: List<JSONObject>) { queue = list; saveCache(prefs, "out_$id", JSONObject().put("items", org.json.JSONArray(list))) }
+    var contact by remember { mutableStateOf(false) }
+    var theming by remember { mutableStateOf(false) }
+    var newGroup by remember { mutableStateOf(false) }
+    var wall by remember { mutableIntStateOf(prefs.getInt("wall", 0)) }
     var cleared by remember { mutableStateOf(prefs.getString("cleared_$id", "")!!) }
     var gallery by remember { mutableStateOf(false) }
     var clearing by remember { mutableStateOf(false) }
@@ -509,6 +514,17 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
             uriHandler.openUri(prefs.getString("url", "")!!.trim().trimEnd('/') + "/call/$room?video=${if (video) 1 else 0}")
         }
     }
+    if (contact) ContactDialog(prefs, title, { contact = false }) { startCall(it) }
+    if (theming) WallpaperDialog(prefs, wall, { theming = false }) { wall = it }
+    if (newGroup) GroupDialog({ newGroup = false }) { name, members ->
+        newGroup = false
+        scope.launch {
+            attempt({ error = it }) {
+                call(prefs, "/api/v2/groups", JSONObject().put("title", name).put("usernames", org.json.JSONArray(members)))
+                back()
+            }
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         Bar {
             Tool(Icons.AutoMirrored.Filled.ArrowBack, "رجوع", onClick = back)
@@ -535,6 +551,10 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
                             }
                         }
                     })
+                    DropdownMenuItem({ Text("مجموعة جديدة") }, { more = false; newGroup = true })
+                    if (!group) DropdownMenuItem({ Text("عرض جهة الاتصال") }, { more = false; contact = true })
+                    DropdownMenuItem({ Text("سمة الدردشة") }, { more = false; theming = true })
+                    DropdownMenuItem({ Text("تصدير الدردشة") }, { more = false; exportChat(context, title, shown) })
                     DropdownMenuItem({ Text("الوسائط والروابط والملفات") }, { more = false; gallery = true })
                     DropdownMenuItem({ Text(if (id in muted) "إلغاء كتم الإشعارات" else "كتم الإشعارات") }, {
                         more = false
@@ -549,7 +569,9 @@ private fun Chat(prefs: SharedPreferences, id: String, title: String, back: () -
             }
         }
         Box(Modifier.weight(1f)) {
-            Image(painterResource(R.drawable.chat_bg), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop, alpha = if (darkTheme.value) 0.12f else 1f)
+            val solid = wallpapers.getOrNull(wall)?.second
+            if (solid != null && !darkTheme.value) Box(Modifier.matchParentSize().background(solid))
+            else Image(painterResource(R.drawable.chat_bg), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop, alpha = if (darkTheme.value) 0.12f else 1f)
             Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
                 LazyColumn(Modifier.weight(1f).padding(horizontal = 10.dp), state) {
                     items(shown, key = { it.getString("id") }) { m ->

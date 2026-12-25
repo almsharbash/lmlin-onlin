@@ -132,7 +132,7 @@ async function handle(req, env) {
     return json({ id: old?.id ?? await newChat('direct', null, [uid, other]) });
   }
   if (path === '/api/v2/chats') {
-    return json({ items: (await all(`SELECT c.id,
+    return json({ items: (await all(`SELECT c.id, c.kind,
       coalesce(c.title,(SELECT u.username FROM members o JOIN users u ON u.id=o.user WHERE o.chat=c.id AND o.user<>?1 LIMIT 1),'') AS title,
       coalesce((SELECT body FROM messages WHERE chat=c.id ORDER BY at DESC LIMIT 1),'') AS preview,
       (SELECT max(at) FROM messages WHERE chat=c.id) AS last, c.at,
