@@ -1,42 +1,94 @@
-export const page = `<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>LM Line</title><style>body{margin:0;background:#0d1b2a;color:#fff;font-family:sans-serif;text-align:center}
-video{width:100%;height:70vh;object-fit:cover;background:#000}#me{position:fixed;top:12px;left:12px;width:30%;height:24vh;border-radius:10px}
-button{margin:8px;padding:16px 22px;border:0;border-radius:30px;background:#1565c0;color:#fff;font-size:18px}#end{background:#c62828}</style>
-<video id="them" autoplay playsinline></video><video id="me" autoplay playsinline muted></video><p id="s">اضغط انضمام</p>
-<button id="go">انضمام</button><button id="mic">كتم الصوت</button><button id="cam">الكاميرا</button><button id="end">إنهاء</button>
+export const page = `<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>LM Line</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;background:#0b141a;color:#fff;font-family:sans-serif;text-align:center;overflow:hidden}
+header{padding:20px;z-index:2}h1{margin:0;font-size:22px}#s{margin:8px;color:#aab4bd}
+main{flex:1;position:relative;display:flex;align-items:center;justify-content:center;min-height:0}
+#them{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#me{position:absolute;top:8px;left:12px;width:28%;border-radius:14px;z-index:2;transform:scaleX(-1)}
+#face{width:180px;height:180px;border-radius:50%;background:#1565c0;display:flex;align-items:center;justify-content:center;font-size:42px}
+.off{display:none!important}
+nav{margin:10px;padding:18px 8px;background:#151d22;border-radius:32px;display:grid;grid-template-columns:repeat(4,1fr);z-index:2}
+button{background:none;border:0;color:#fff;font-size:13px;padding:0}
+button i{display:flex;width:62px;height:62px;margin:0 auto 8px;border-radius:50%;background:#232d33;align-items:center;justify-content:center;transition:transform .1s}
+button:active i{transform:scale(.9);background:#3a474f}button.on i{background:#fff}button.on svg{stroke:#0b141a}
+#end i{background:#e9003f}
+svg{width:28px;height:28px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<header><h1>LM Line</h1><p id="s">جارٍ الاتصال…</p></header>
+<main><video id="them" autoplay playsinline class="off"></video><video id="me" autoplay playsinline muted class="off"></video><div id="face">LM</div></main>
+<nav>
+<button id="mic"><i><svg viewBox="0 0 24 24"><path d="M9 5a3 3 0 016 0v6a3 3 0 01-6 0zM5 11a7 7 0 0014 0M12 18v3M4 3l16 18"/></svg></i>كتم</button>
+<button id="cam"><i><svg viewBox="0 0 24 24"><path d="M3 7h11v10H3zM14 10l7-3v10l-7-3"/></svg></i>فيديو</button>
+<button id="flip"><i><svg viewBox="0 0 24 24"><path d="M4 9a8 8 0 0114-2l2 2M20 4v5h-5M20 15a8 8 0 01-14 2l-2-2M4 20v-5h5"/></svg></i>قلب</button>
+<button id="end"><i><svg viewBox="0 0 24 24"><path d="M3 15c5-6 13-6 18 0l-3 3-3-2v-3c-2-.7-4-.7-6 0v3l-3 2z"/></svg></i><span id="endText">إنهاء</span></button>
+</nav>
 <script>
-const $=i=>document.getElementById(i), video=new URLSearchParams(location.search).get('video')==='1';
-const me=Math.random().toString(36).slice(2), base=location.pathname;
-let pc, stream, timer, waiting=[];
-if(!video){$('me').hidden=true;$('cam').hidden=true}
+const $=i=>document.getElementById(i), wantVideo=new URLSearchParams(location.search).get('video')==='1';
+const me=Math.random().toString(36).slice(2), base=location.pathname, remote=new MediaStream();
+let pc, mic, cam, sender, timer, clock, seconds=0, facing='user', ended=false, muted=false, waiting=[];
+const say=t=>$('s').textContent=t;
 const send=m=>fetch(base+'/signal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({from:me,msg:m})});
+function preview(){const on=!!cam;$('me').srcObject=on?new MediaStream([cam]):null;$('me').classList.toggle('off',!on);$('cam').classList.toggle('on',on)}
+async function openCamera(){const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing}});return s.getVideoTracks()[0]}
+async function setCamera(on){
+  if(cam){cam.stop();cam=null}
+  if(on){try{cam=await openCamera()}catch(e){say('اسمح باستخدام الكاميرا')}}
+  if(sender)await sender.replaceTrack(cam||null);
+  preview()
+}
 async function handle(m){
-  if(m.join){await pc.setLocalDescription(await pc.createOffer());await send({sdp:pc.localDescription})}
-  else if(m.sdp){await pc.setRemoteDescription(m.sdp);for(const c of waiting.splice(0))await pc.addIceCandidate(c);
-    if(m.sdp.type==='offer'){await pc.setLocalDescription(await pc.createAnswer());await send({sdp:pc.localDescription})}}
-  else if(m.ice){pc.remoteDescription?await pc.addIceCandidate(m.ice):waiting.push(m.ice)}
-  else if(m.bye)stop('انتهت المكالمة')
+  if(m.join){
+    pc.addTrack(mic,new MediaStream([mic]));
+    sender=pc.addTransceiver('video',{direction:'sendrecv'}).sender;await sender.replaceTrack(cam||null);
+    await pc.setLocalDescription(await pc.createOffer());await send({sdp:pc.localDescription})
+  }else if(m.sdp){
+    await pc.setRemoteDescription(m.sdp);
+    if(m.sdp.type==='offer'){
+      pc.addTrack(mic,new MediaStream([mic]));
+      const t=pc.getTransceivers().find(x=>x.receiver.track.kind==='video');
+      if(t){t.direction='sendrecv';sender=t.sender;await sender.replaceTrack(cam||null)}
+      await pc.setLocalDescription(await pc.createAnswer());await send({sdp:pc.localDescription})
+    }
+    for(const c of waiting.splice(0))await pc.addIceCandidate(c)
+  }else if(m.ice){pc.remoteDescription?await pc.addIceCandidate(m.ice):waiting.push(m.ice)}
+  else if(m.bye)finish('أنهى الطرف الآخر المكالمة')
 }
 async function poll(){
-  try{const r=await(await fetch(base+'/poll?from='+me)).json();for(const m of r.items)await handle(m)}catch(e){}
+  try{const r=await(await fetch(base+'/poll?from='+me)).json();for(const m of r.items){if(pc)await handle(m)}}catch(e){}
   if(pc)timer=setTimeout(poll,1000)
 }
-function stop(text){clearTimeout(timer);if(pc){pc.close();pc=null}stream&&stream.getTracks().forEach(t=>t.stop());$('s').textContent=text;$('go').hidden=false}
-$('go').onclick=async()=>{
-  $('go').hidden=true;
-  try{stream=await navigator.mediaDevices.getUserMedia({audio:true,video})}catch(e){return stop('اسمح بالميكروفون والكاميرا')}
-  $('me').srcObject=stream;
+function showRemote(){const v=remote.getVideoTracks()[0], on=!!v&&!v.muted;$('them').classList.toggle('off',!on);$('face').classList.toggle('off',on)}
+function finish(text){
+  ended=true;clearTimeout(timer);clearInterval(clock);
+  if(pc){pc.close();pc=null}
+  if(mic)mic.stop();if(cam)cam.stop();cam=null;preview();
+  $('them').srcObject=null;$('them').classList.add('off');$('face').classList.remove('off');
+  say(text);$('endText').textContent='إغلاق'
+}
+async function start(){
+  ended=false;seconds=0;$('endText').textContent='إنهاء';say('جارٍ الاتصال…');
+  try{mic=(await navigator.mediaDevices.getUserMedia({audio:true})).getAudioTracks()[0]}catch(e){return finish('اسمح باستخدام الميكروفون ثم أعد فتح المكالمة')}
+  mic.enabled=!muted;
+  if(wantVideo)await setCamera(true);
   pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
-  stream.getTracks().forEach(t=>pc.addTrack(t,stream));
-  pc.ontrack=e=>$('them').srcObject=e.streams[0];
+  pc.ontrack=e=>{remote.addTrack(e.track);$('them').srcObject=remote;e.track.onmute=e.track.onunmute=showRemote;showRemote();$('them').play().catch(()=>say('المس الشاشة لتشغيل الصوت'))};
   pc.onicecandidate=e=>e.candidate&&send({ice:e.candidate});
-  pc.onconnectionstatechange=()=>$('s').textContent={connected:'متصل',failed:'تعذر الاتصال بين الشبكتين'}[pc.connectionState]||'جارٍ الاتصال…';
-  $('s').textContent='بانتظار الطرف الآخر…';
-  const r=await send({join:true});if(!r.ok)return stop('المكالمة منتهية أو ممتلئة');
+  pc.onconnectionstatechange=()=>{
+    if(!pc)return;
+    if(pc.connectionState==='connected'){clearInterval(clock);clock=setInterval(()=>{seconds++;say(Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0'))},1000)}
+    if(pc.connectionState==='failed')finish('تعذر الاتصال بين الشبكتين')
+  };
+  say('يرنّ… بانتظار الطرف الآخر');
+  const r=await send({join:true});if(!r.ok)return finish('المكالمة منتهية أو ممتلئة');
   poll()
-};
-$('mic').onclick=()=>stream&&stream.getAudioTracks().forEach(t=>{t.enabled=!t.enabled;$('mic').textContent=t.enabled?'كتم الصوت':'تشغيل الصوت'});
-$('cam').onclick=()=>stream&&stream.getVideoTracks().forEach(t=>t.enabled=!t.enabled);
-$('end').onclick=()=>{if(pc)send({bye:true});stop('انتهت المكالمة')};
-addEventListener('pagehide',()=>pc&&navigator.sendBeacon(base+'/signal',new Blob([JSON.stringify({from:me,msg:{bye:true}})],{type:'application/json'})));
+}
+$('mic').onclick=()=>{muted=!muted;if(mic)mic.enabled=!muted;$('mic').classList.toggle('on',muted)};
+$('cam').onclick=()=>{if(!ended)setCamera(!cam)};
+$('flip').onclick=()=>{if(!ended&&cam){facing=facing==='user'?'environment':'user';setCamera(true)}else say('شغّل الفيديو أولاً')};
+$('end').onclick=()=>{if(ended){window.close();history.back();return}if(pc)send({bye:true});finish('انتهت المكالمة، يمكنك العودة للتطبيق')};
+document.body.addEventListener('click',()=>{if($('them').srcObject)$('them').play().catch(()=>{})});
+addEventListener('pagehide',()=>{if(pc)navigator.sendBeacon(base+'/signal',new Blob([JSON.stringify({from:me,msg:{bye:true}})],{type:'application/json'}))});
+start();
 </script></html>`;
