@@ -9,13 +9,27 @@ android {
         val key = file("debug.keystore")
         if (key.exists()) storeFile = key
     }
+    val releasePassword = System.getenv("KEYSTORE_PASSWORD")
+    if (!releasePassword.isNullOrEmpty()) signingConfigs.create("release") {
+        storeFile = file("release.keystore")
+        storePassword = releasePassword
+        keyAlias = "lmline"
+        keyPassword = releasePassword
+    }
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.findByName("release")
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        }
+    }
+    lint { checkReleaseBuilds = false }
     namespace = "com.lmline.app"
     compileSdk = 35
     defaultConfig {
         applicationId = "com.lmline.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
+        versionCode = System.getenv("VERSION_CODE")?.toInt()?.plus(1) ?: 1
         versionName = "1.0.0"
     }
     compileOptions {

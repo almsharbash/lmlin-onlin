@@ -9,10 +9,11 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 const val SERVER = "https://lmline.non1975-com.workers.dev"
+const val DOWNLOAD = "https://github.com/almsharbash/lmline-download/releases/latest/download/LMLine.apk"
 
 suspend fun shareInvite(context: Context, prefs: SharedPreferences) {
     val code = call(prefs, "/api/v2/invite").optString("code")
-    val text = "انضم إليّ في LM Line 💬\nثبّت ملف التطبيق الذي سأرسله لك، ثم اضغط «حساب جديد»." +
+    val text = "انضم إليّ في LM Line 💬\nنزّل التطبيق وثبّته:\n$DOWNLOAD\nثم اضغط «حساب جديد»." +
         if (code.isNotEmpty()) "\nرمز الدعوة: $code" else ""
     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "دعوة"))
 }

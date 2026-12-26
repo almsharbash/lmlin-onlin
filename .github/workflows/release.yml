@@ -1,0 +1,29 @@
+name: Release APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      VERSION_CODE: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check signing secret
+        run: test -n "$KEYSTORE_PASSWORD" && test -f app/release.keystore
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle --no-daemon :app:assembleRelease
+      - run: cp app/build/outputs/apk/release/app-release.apk LMLine.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LMLine-release
+          path: LMLine.apk
+          if-no-files-found: error
