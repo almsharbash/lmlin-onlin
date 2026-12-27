@@ -1,4 +1,5 @@
 import { page } from './page.js';
+import { push } from './push.js';
 
 const SCHEMA = [
   'users(id TEXT PRIMARY KEY, username TEXT UNIQUE, salt TEXT, hash TEXT, name TEXT, about TEXT DEFAULT \'\', avatar TEXT, seen INTEGER DEFAULT 0)',
@@ -10,6 +11,7 @@ const SCHEMA = [
   'blocks(blocker TEXT, blocked TEXT, PRIMARY KEY(blocker,blocked))',
   'typing(chat TEXT, user TEXT, at INTEGER, PRIMARY KEY(chat,user))',
   'statuses(id TEXT PRIMARY KEY, user TEXT, text TEXT, image TEXT, at INTEGER)',
+  'tokens(token TEXT PRIMARY KEY, user TEXT)',
   'pins(chat TEXT PRIMARY KEY, mid TEXT)',
   'timers(chat TEXT PRIMARY KEY, seconds INTEGER, since INTEGER)',
   'attempts(username TEXT PRIMARY KEY, n INTEGER, at INTEGER)',
@@ -41,7 +43,7 @@ async function token(id, secret) {
   return `${head}.${await sign(head, secret)}`;
 }
 
-async function handle(req, env) {
+async function handle(req, env, ctx) {
   const url = new URL(req.url), path = url.pathname;
   if (path === '/health') return json({ status: 'ok' });
   need(env.JWT_SECRET?.length >= 32, 'أضف JWT_SECRET (32 حرفاً على الأقل) في إعدادات Cloudflare', 500);
@@ -112,7 +114,11 @@ async function handle(req, env) {
     need(!await one(`SELECT 1 FROM chats c JOIN members o ON o.chat=c.id AND o.user<>?2 JOIN blocks b
       ON (b.blocker=?2 AND b.blocked=o.user) OR (b.blocker=o.user AND b.blocked=?2) WHERE c.id=?1 AND c.kind='direct'`, chat, uid),
       'لا يمكن الإرسال: المحادثة محظورة', 403);
-    await run('INSERT OR IGNORE INTO messages VALUES (?,?,?,?,?,?)', uuid(), chat, uid, client, text, now);
+    const added = await run('INSERT OR IGNORE INTO messages VALUES (?,?,?,?,?,?)', uuid(), chat, uid, client, text, now);
+    if (added && env.FCM_KEY) {
+      const job = push(env, chat, uid, text).catch(e => console.error('push', e.message));
+      if (ctx) ctx.waitUntil(job); else await job;
+    }
   };
   const newChat = async (kind, title, users) => {
     const id = uuid();
@@ -283,6 +289,12 @@ async function handle(req, env) {
       WHERE me.user=?1 AND x.body LIKE '📞|%' ORDER BY x.at DESC LIMIT 50`, uid);
     return json({ items: rows.map(r => ({ ...r, mine: !!r.mine, video: r.body.endsWith('|1'), created_at: iso(r.at) })) });
   }
+  if (path === '/api/v2/push') {
+    const t = str(body.token);
+    need(t && t.length < 4096, 'رمز غير صالح', 400);
+    await run('INSERT OR REPLACE INTO tokens VALUES (?,?)', t, uid);
+    return json({ enabled: !!env.FCM_KEY });
+  }
   if (path === '/api/v2/invite') return json({ code: env.INVITE_CODE ?? '' });
   if (path === '/api/v2/users') {
     const rows = await all('SELECT username,name,about,avatar,id=? AS me FROM users ORDER BY name LIMIT 100', uid);
@@ -329,8 +341,8 @@ async function handle(req, env) {
 }
 
 export default {
-  async fetch(req, env) {
-    try { return await handle(req, env); }
+  async fetch(req, env, ctx) {
+    try { return await handle(req, env, ctx); }
     catch (e) {
       if (!(e instanceof Fail)) console.error(e);
       return json({ error: { message: e instanceof Fail ? e.message : 'خطأ في الخادم' } }, e.status ?? 500);

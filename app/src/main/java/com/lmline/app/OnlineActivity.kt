@@ -123,8 +123,13 @@ class OnlineActivity : ComponentActivity() {
                             val service = android.content.Intent(this@OnlineActivity, NotifyService::class.java)
                             if (logged) {
                                 if (android.os.Build.VERSION.SDK_INT >= 33) ask.launch("android.permission.POST_NOTIFICATIONS")
-                                runCatching { androidx.core.content.ContextCompat.startForegroundService(this@OnlineActivity, service) }
-                            } else stopService(service)
+                                val push = try { registerPush(prefs) } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
+                                if (push) stopService(service)
+                                else runCatching { androidx.core.content.ContextCompat.startForegroundService(this@OnlineActivity, service) }
+                            } else {
+                                com.google.firebase.messaging.FirebaseMessaging.getInstance().deleteToken()
+                                stopService(service)
+                            }
                         }
                         when {
                             !logged -> Login(prefs) { logged = true }
